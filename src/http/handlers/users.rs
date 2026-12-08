@@ -2,7 +2,7 @@ use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, USERS};
 use crate::models::User;
 
 #[laravel::query]
@@ -12,10 +12,7 @@ pub struct Search {
 }
 
 /// Finds other active users by name, email, or username, to add them to a group...
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    Query(search): Query<Search>,
-) -> laravel::Result<ApiResponse> {
+pub async fn index(Authenticated(user): Authenticated<User>, Query(search): Query<Search>) -> ApiResult {
     let term = search.q.trim();
 
     let users = User::query()
@@ -26,7 +23,7 @@ pub async fn index(
         .get()
         .await?;
 
-    let data: Vec<_> = users
+    let found: Vec<_> = users
         .iter()
         .map(|user| {
             json!({
@@ -39,5 +36,5 @@ pub async fn index(
         })
         .collect();
 
-    Ok(json::data(data))
+    json_api::collection(&USERS, found)
 }

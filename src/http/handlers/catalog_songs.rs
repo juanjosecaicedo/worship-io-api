@@ -1,30 +1,18 @@
-pub mod sections;
+//! The shared catalog that every group can copy songs from...
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, Json as DbJson};
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
-use crate::http::json::{self, ApiResponse};
-use crate::models::{GlobalSong, GlobalSongSection, MusicalKey, SectionType, TimeSignature, User};
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct SectionInput {
-    #[serde(rename = "type")]
-    pub kind: SectionType,
-    #[validate(required, max_length(50))]
-    pub label: String,
-    pub lyrics: Option<String>,
-    pub chords: Option<serde_json::Value>,
-    #[validate(min_value(0), max_value(500))]
-    pub order: i16,
-}
+use super::catalog_sections::{SectionInput, create_section};
+use crate::http::json_api::{self, ApiResult, GLOBAL_SONGS};
+use crate::models::{GlobalSong, GlobalSongSection, MusicalKey, TimeSignature, User};
 
 #[laravel::input(fills = GlobalSong)]
 #[validate(authenticated)]
-pub struct NewGlobalSong {
+pub struct NewSong {
     #[validate(required, max_length(200))]
     pub title: String,
     #[validate(max_length(150))]
@@ -53,7 +41,7 @@ pub struct NewGlobalSong {
 
 #[laravel::input(fills = GlobalSong)]
 #[validate(authenticated)]
-pub struct EditGlobalSong {
+pub struct EditSong {
     #[validate(required, max_length(200))]
     pub title: Sometimes<String>,
     #[validate(max_length(150))]
@@ -90,7 +78,7 @@ pub struct Filters {
     per_page: u64,
 }
 
-pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<ApiResponse> {
+pub async fn index(Query(filters): Query<Filters>) -> ApiResult {
     let songs = GlobalSong::query()
         .filter(GlobalSong::is_active.eq(true))
         .filter(filters.search.as_deref().map(GlobalSong::matches))
@@ -103,15 +91,12 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<ApiRespons
         .paginate(filters.per_page)
         .await?;
 
-    Ok(json::paginated(songs))
+    json_api::page(&GLOBAL_SONGS, songs)
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<NewGlobalSong>,
-) -> laravel::Result<ApiResponse> {
+pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewSong>) -> ApiResult {
     let mut song = db::transaction(async |_| {
-        let song = create!(GlobalSong {
+        let song = laravel::model::create!(GlobalSong {
             created_by: user.id,
             tags: DbJson(input.tags.clone()),
             ..&input
@@ -126,33 +111,26 @@ pub async fn store(
     })
     .await?;
 
-    song.load((
-        GlobalSong::sections.query(|sections| sections.order_by(GlobalSongSection::order)),
-        GlobalSong::creator,
-    ))
-    .await?;
+    song.load((ordered_sections(), GlobalSong::creator)).await?;
 
-    Ok(json::created("global_songs.added_success", song))
+    Ok(json_api::resource(&GLOBAL_SONGS, song)?
+        .created()
+        .message("global_songs.added_success"))
 }
 
-pub async fn show(mut global_song: GlobalSong) -> laravel::Result<ApiResponse> {
+pub async fn show(mut global_song: GlobalSong) -> ApiResult {
     laravel::abort_unless(global_song.is_active, 404)?;
 
-    global_song
-        .load((
-            GlobalSong::sections.query(|sections| sections.order_by(GlobalSongSection::order)),
-            GlobalSong::creator,
-        ))
-        .await?;
+    global_song.load((ordered_sections(), GlobalSong::creator)).await?;
 
-    Ok(json::data(global_song))
+    json_api::resource(&GLOBAL_SONGS, global_song)
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     mut global_song: GlobalSong,
-    Valid(input): Valid<EditGlobalSong>,
-) -> laravel::Result<ApiResponse> {
+    Valid(input): Valid<EditSong>,
+) -> ApiResult {
     ensure_creator(&global_song, &user, "global_songs.only_creator_edit")?;
 
     let mut changes = global_song.update().fill(&input);
@@ -162,41 +140,32 @@ pub async fn update(
     }
 
     changes.await?;
+    global_song.load(ordered_sections()).await?;
 
-    global_song
-        .load(GlobalSong::sections.query(|sections| sections.order_by(GlobalSongSection::order)))
-        .await?;
-
-    Ok(json::saved("global_songs.updated_success", global_song))
+    Ok(json_api::resource(&GLOBAL_SONGS, global_song)?.message("global_songs.updated_success"))
 }
 
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    mut global_song: GlobalSong,
-) -> laravel::Result<ApiResponse> {
+/// Retires the song from the catalog; groups keep their copies...
+pub async fn destroy(Authenticated(user): Authenticated<User>, mut global_song: GlobalSong) -> ApiResult {
     ensure_creator(&global_song, &user, "global_songs.only_creator_delete")?;
 
     update!(global_song { is_active: false }).await?;
 
-    Ok(json::message("global_songs.deleted_success"))
+    json_api::message("global_songs.deleted_success")
 }
 
 pub fn ensure_creator(song: &GlobalSong, user: &User, message: &str) -> laravel::Result<()> {
     if song.is_created_by(user) {
         Ok(())
     } else {
-        Err(json::abort(403, message))
+        Err(json_api::abort(403, message))
     }
 }
 
-pub async fn create_section(song: &GlobalSong, section: &SectionInput) -> laravel::Result<GlobalSongSection> {
-    create!(GlobalSongSection {
-        global_song_id: song.id,
-        kind: section.kind,
-        label: &section.label,
-        lyrics: section.lyrics.clone(),
-        chords: section.chords.clone().unwrap_or_else(|| serde_json::json!([])),
-        order: section.order,
+fn ordered_sections() -> impl laravel::model::IntoEager<GlobalSong> {
+    GlobalSong::sections.query(|sections| {
+        sections
+            .order_by(GlobalSongSection::order)
+            .order_by(GlobalSongSection::id)
     })
-    .await
 }

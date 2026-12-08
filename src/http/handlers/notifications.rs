@@ -1,9 +1,9 @@
 use laravel::auth::Authenticated;
 use laravel::model::update;
 use laravel::prelude::*;
-use serde_json::json;
+use laravel::time::Timestamp;
 
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, NOTIFICATIONS};
 use crate::models::{Notification, User};
 
 #[laravel::query]
@@ -15,10 +15,14 @@ pub struct Filters {
     per_page: u64,
 }
 
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    Query(filters): Query<Filters>,
-) -> laravel::Result<ApiResponse> {
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Change {
+    pub read: bool,
+}
+
+/// The user's inbox, newest first, with how many are unread in `meta`...
+pub async fn index(Authenticated(user): Authenticated<User>, Query(filters): Query<Filters>) -> ApiResult {
     let notifications = Notification::query()
         .filter(Notification::user_id.eq(user.id))
         .filter(filters.unread.then(Notification::is_unread))
@@ -32,55 +36,42 @@ pub async fn index(
         .count()
         .await?;
 
-    Ok(json::paginated_with(
-        notifications,
-        json!({ "unread_count": unread_count }),
-    ))
+    Ok(json_api::page(&NOTIFICATIONS, notifications)?.meta("unread_count", unread_count))
 }
 
-pub async fn read(
+/// Marks one notification as read (`{ "read": true }`) or unread again...
+pub async fn update(
     Authenticated(user): Authenticated<User>,
     mut notification: Notification,
-) -> laravel::Result<ApiResponse> {
+    Valid(input): Valid<Change>,
+) -> ApiResult {
     ensure_owner(&user, &notification)?;
 
-    if notification.read_at.is_none() {
-        update!(notification {
-            read_at: laravel::now()
-        })
-        .await?;
+    match (input.read, notification.read_at.is_some()) {
+        (true, false) => {
+            update!(notification {
+                read_at: laravel::now()
+            })
+            .await?
+        }
+        (false, true) => {
+            update!(notification {
+                read_at: None::<Timestamp>
+            })
+            .await?
+        }
+        _ => {}
     }
 
-    Ok(json::saved("notifications.marked_read", notification))
+    json_api::resource(&NOTIFICATIONS, notification)
 }
 
-pub async fn read_all(Authenticated(user): Authenticated<User>) -> laravel::Result<ApiResponse> {
-    update!(Notification::query().filter(Notification::user_id.eq(user.id) & Notification::is_unread()) {
-        read_at: laravel::now(),
-    })
-    .await?;
-
-    Ok(json::message("notifications.all_marked_read"))
-}
-
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    notification: Notification,
-) -> laravel::Result<ApiResponse> {
+pub async fn destroy(Authenticated(user): Authenticated<User>, notification: Notification) -> ApiResult {
     ensure_owner(&user, &notification)?;
 
     notification.delete().await?;
 
-    Ok(json::message("notifications.deleted_success"))
-}
-
-pub async fn destroy_read(Authenticated(user): Authenticated<User>) -> laravel::Result<ApiResponse> {
-    Notification::query()
-        .filter(Notification::user_id.eq(user.id) & Notification::is_read())
-        .delete()
-        .await?;
-
-    Ok(json::message("notifications.read_deleted"))
+    json_api::message("notifications.deleted_success")
 }
 
 fn ensure_owner(user: &User, notification: &Notification) -> laravel::Result<()> {

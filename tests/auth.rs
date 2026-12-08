@@ -17,32 +17,35 @@ async fn users_register_and_use_their_token(app: Application) -> laravel::Result
 
     response
         .assert_created()
-        .assert_json_path("data.email", "ana.gomez@example.com")
-        .assert_json_path("data.username", "anagomez")
-        .assert_json_missing_path("data.password");
+        .assert_header("content-type", "application/vnd.api+json")
+        .assert_json_path("data.type", "users")
+        .assert_json_path("data.attributes.email", "ana.gomez@example.com")
+        .assert_json_path("data.attributes.username", "anagomez")
+        .assert_json_missing_path("data.attributes.password");
 
-    let token = response.json()["token"].as_str().unwrap().to_owned();
+    let token = response.json()["meta"]["token"].as_str().unwrap().to_owned();
 
-    app.get("/api/v1/auth/me")
+    app.get("/api/v1/me")
         .token(&token)
         .await
         .assert_ok()
-        .assert_json_path("data.name", "Ana Gómez")
-        .assert_json_path("data.preferences.appearance.language", "es");
+        .assert_json_path("data.attributes.name", "Ana Gómez")
+        .assert_json_path("meta.preferences.appearance.language", "es");
 
-    app.post("/api/v1/auth/logout").token(&token).await.assert_ok();
+    app.delete("/api/v1/auth/session").token(&token).await.assert_ok();
 
-    app.get("/api/v1/auth/me")
+    app.get("/api/v1/me")
         .token(&token)
         .header("accept", "application/json")
         .await
-        .assert_unauthorized();
+        .assert_unauthorized()
+        .assert_json_path("errors.0.status", "401");
 
     Ok(())
 }
 
 #[laravel::test]
-async fn registration_rejects_a_taken_email(app: Application) -> laravel::Result<()> {
+async fn validation_errors_point_at_their_attribute(app: Application) -> laravel::Result<()> {
     support::user("ana@example.com").await?;
 
     app.post("/api/v1/auth/register")
@@ -54,7 +57,9 @@ async fn registration_rejects_a_taken_email(app: Application) -> laravel::Result
         }))
         .await
         .assert_unprocessable()
-        .assert_invalid(&["email"]);
+        .assert_header("content-type", "application/vnd.api+json")
+        .assert_json_path("errors.0.status", "422")
+        .assert_json_path("errors.0.source.pointer", "/data/attributes/email");
 
     Ok(())
 }
@@ -68,7 +73,7 @@ async fn login_issues_one_token_per_device(app: Application) -> laravel::Result<
             .json(json!({ "email": "ana@example.com", "password": "password", "device_name": "pixel" }))
             .await
             .assert_ok()
-            .assert_json_path_where("token", |token: String| token.contains('|'));
+            .assert_json_path_where("meta.token", |token: String| token.contains('|'));
     }
 
     let tokens = PersonalAccessToken::query()
@@ -81,7 +86,7 @@ async fn login_issues_one_token_per_device(app: Application) -> laravel::Result<
         .json(json!({ "email": "ana@example.com", "password": "wrong-password" }))
         .await
         .assert_unprocessable()
-        .assert_invalid(&["email"]);
+        .assert_json_path("errors.0.source.pointer", "/data/attributes/email");
 
     Ok(())
 }
@@ -93,7 +98,8 @@ async fn deactivated_users_cannot_log_in(app: Application) -> laravel::Result<()
     app.post("/api/v1/auth/login")
         .json(json!({ "email": "off@example.com", "password": "password" }))
         .await
-        .assert_forbidden();
+        .assert_forbidden()
+        .assert_json_path("errors.0.status", "403");
 
     Ok(())
 }
@@ -107,7 +113,7 @@ async fn messages_follow_the_accept_language_header(app: Application) -> laravel
         .json(json!({ "email": "ana@example.com", "password": "password" }))
         .await
         .assert_ok()
-        .assert_json_path("message", "Login successful.");
+        .assert_json_path("meta.message", "Login successful.");
 
     Ok(())
 }
@@ -117,7 +123,7 @@ async fn passwords_reset_with_the_emailed_code(app: Application) -> laravel::Res
     let mail = laravel::mail::fake();
     support::user("ana@example.com").await?;
 
-    app.post("/api/v1/auth/forgot-password")
+    app.post("/api/v1/auth/password-resets")
         .json(json!({ "email": "ana@example.com" }))
         .await
         .assert_ok();
@@ -129,21 +135,20 @@ async fn passwords_reset_with_the_emailed_code(app: Application) -> laravel::Res
         .mailable()
         .code
         .clone();
-
     let wrong = if code == "000000" { "111111" } else { "000000" };
 
-    app.post("/api/v1/auth/verify-code")
+    app.post("/api/v1/auth/password-resets/verification")
         .json(json!({ "email": "ana@example.com", "code": wrong }))
         .await
         .assert_unprocessable()
-        .assert_invalid(&["code"]);
+        .assert_json_path("errors.0.source.pointer", "/data/attributes/code");
 
-    app.post("/api/v1/auth/verify-code")
+    app.post("/api/v1/auth/password-resets/verification")
         .json(json!({ "email": "ana@example.com", "code": code }))
         .await
         .assert_ok();
 
-    app.post("/api/v1/auth/reset-password")
+    app.put("/api/v1/auth/password-resets")
         .json(json!({
             "email": "ana@example.com",
             "code": code,
@@ -163,7 +168,7 @@ async fn passwords_reset_with_the_emailed_code(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn unknown_emails_get_the_same_answer(app: Application) -> laravel::Result<()> {
-    app.post("/api/v1/auth/forgot-password")
+    app.post("/api/v1/auth/password-resets")
         .json(json!({ "email": "nobody@example.com" }))
         .await
         .assert_ok();

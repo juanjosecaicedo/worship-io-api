@@ -1,13 +1,32 @@
 mod support;
 
 use app::actions::reminders;
-use app::models::{AttendanceStatus, Event, EventAttendee, EventRecurrence, GroupRole, Notification, Reminder};
+use app::models::{AttendanceStatus, Event, EventAttendee, EventRecurrence, GroupRole, Notification, Reminder, User};
 use laravel::testing::prelude::*;
 use laravel::time::civil::Date;
 use serde_json::Value;
 
 fn in_days(days: i64) -> Date {
     laravel::time::today().checked_add(days.days()).unwrap()
+}
+
+async fn create_event(app: &Application, user: &User, group_id: i64, days_ahead: i64) -> i64 {
+    let day = in_days(days_ahead);
+
+    let response = app
+        .post(format!("/api/v1/groups/{group_id}/events"))
+        .acting_as(user)
+        .json(json!({
+            "title": "Servicio",
+            "type": "service",
+            "start_datetime": format!("{day}T10:00:00"),
+            "end_datetime": format!("{day}T12:00:00"),
+        }))
+        .await;
+
+    response.assert_created();
+
+    support::id(&response)
 }
 
 #[laravel::test]
@@ -19,8 +38,7 @@ async fn events_convene_every_active_member(app: Application) -> laravel::Result
 
     let day = in_days(3);
 
-    let response = app
-        .post(format!("/api/v1/groups/{}/events", group.id))
+    app.post(format!("/api/v1/groups/{}/events", group.id))
         .acting_as(&ana)
         .json(json!({
             "title": "Servicio dominical",
@@ -28,13 +46,12 @@ async fn events_convene_every_active_member(app: Application) -> laravel::Result
             "start_datetime": format!("{day}T09:00:00"),
             "end_datetime": format!("{day}T11:00:00"),
         }))
-        .await;
-
-    response
+        .await
         .assert_created()
-        .assert_json_path("data.type", "service")
-        .assert_json_path("data.status", "scheduled")
-        .assert_json_count_at("data.attendees", 2);
+        .assert_json_path("data.type", "events")
+        .assert_json_path("data.attributes.type", "service")
+        .assert_json_path("data.attributes.status", "scheduled")
+        .assert_json_count_at("data.relationships.attendees.data", 2);
 
     let notified = Notification::query()
         .filter(Notification::user_id.eq(luis.id) & Notification::kind.eq("event_created"))
@@ -52,41 +69,46 @@ async fn events_convene_every_active_member(app: Application) -> laravel::Result
         .acting_as(&ana)
         .json(json!({ "title": "Mal", "type": "service", "start_datetime": format!("{day}T09:00:00"), "end_datetime": format!("{day}T08:00:00") }))
         .await
-        .assert_invalid(&["end_datetime"]);
+        .assert_json_path("errors.0.source.pointer", "/data/attributes/end_datetime");
 
     Ok(())
 }
 
 #[laravel::test]
-async fn members_respond_and_leaders_mark_attendance(app: Application) -> laravel::Result<()> {
+async fn members_answer_and_leaders_record_attendance(app: Application) -> laravel::Result<()> {
     let ana = support::user("ana@example.com").await?;
     let luis = support::user("luis@example.com").await?;
     let group = support::group_of(&ana).await?;
     support::join(&group, &luis, GroupRole::Vocalist).await?;
 
     let event = create_event(&app, &ana, group.id, 2).await;
-    let base = format!("/api/v1/groups/{}/events/{event}/attendees", group.id);
 
-    app.post(format!("{base}/respond"))
+    app.put(format!("/api/v1/events/{event}/attendance"))
         .acting_as(&luis)
         .json(json!({ "status": "confirmed", "notes": "Llego temprano" }))
         .await
         .assert_ok()
-        .assert_json_path("data.status", "confirmed");
+        .assert_json_path("data.attributes.status", "confirmed");
 
-    app.post(format!("{base}/mark"))
+    app.put(format!("/api/v1/events/{event}/attendees"))
+        .acting_as(&luis)
+        .json(json!({ "attendances": [{ "user_id": luis.id, "attended": true }] }))
+        .await
+        .assert_forbidden();
+
+    app.put(format!("/api/v1/events/{event}/attendees"))
         .acting_as(&ana)
         .json(json!({ "attendances": [{ "user_id": luis.id, "attended": true }, { "user_id": ana.id, "attended": false }] }))
         .await
         .assert_ok();
 
-    app.get(&base)
+    app.get(format!("/api/v1/events/{event}/attendees"))
         .acting_as(&luis)
         .await
         .assert_ok()
-        .assert_json_count_at("data.attended", 1)
-        .assert_json_count_at("data.absent", 1)
-        .assert_json_path("data.attended.0.user.id", luis.id);
+        .assert_json_count_at("data", 2)
+        .assert_json_path("meta.counts.attended", 1)
+        .assert_json_path("meta.counts.absent", 1);
 
     Ok(())
 }
@@ -100,14 +122,15 @@ async fn roles_allow_one_band_director_and_notify_the_member(app: Application) -
     support::join(&group, &luis, GroupRole::Musician).await?;
 
     let event = create_event(&app, &ana, group.id, 2).await;
-    let roles = format!("/api/v1/groups/{}/events/{event}/roles", group.id);
+    let roles = format!("/api/v1/events/{event}/roles");
 
-    app.post(&roles)
+    let role = app
+        .post(&roles)
         .acting_as(&ana)
         .json(json!({ "user_id": luis.id, "role": "band_director" }))
-        .await
-        .assert_created()
-        .assert_json_path("data.user.id", luis.id);
+        .await;
+    role.assert_created()
+        .assert_json_path("data.relationships.user.data.id", luis.id.to_string());
 
     app.post(&roles)
         .acting_as(&ana)
@@ -120,6 +143,13 @@ async fn roles_allow_one_band_director_and_notify_the_member(app: Application) -
         .json(json!({ "user_id": outsider.id, "role": "vocalist" }))
         .await
         .assert_unprocessable();
+
+    app.patch(format!("/api/v1/roles/{}", support::id(&role)))
+        .acting_as(&ana)
+        .json(json!({ "notes": "Llega a las 8" }))
+        .await
+        .assert_ok()
+        .assert_json_path("data.attributes.notes", "Llega a las 8");
 
     let notified = Notification::query()
         .filter(Notification::user_id.eq(luis.id) & Notification::kind.eq("role_assigned"))
@@ -138,24 +168,18 @@ async fn weekly_events_expand_into_occurrences(app: Application) -> laravel::Res
     let starts = in_days(1);
     let weekday = i16::from(starts.weekday().to_sunday_zero_offset());
 
-    let response = app
-        .post(format!("/api/v1/groups/{}/events/recurring", group.id))
+    app.post(format!("/api/v1/groups/{}/recurring-events", group.id))
         .acting_as(&ana)
         .json(json!({
             "title": "Ensayo",
             "type": "rehearsal",
             "start_time": "19:00",
             "end_time": "21:00",
-            "recurrence": {
-                "frequency": "weekly",
-                "days_of_week": [weekday],
-                "starts_at": starts,
-                "occurrences_limit": 8,
-            },
+            "recurrence": { "frequency": "weekly", "days_of_week": [weekday], "starts_at": starts, "occurrences_limit": 8 },
         }))
-        .await;
-
-    response.assert_created().assert_json_path("data.is_template", true);
+        .await
+        .assert_created()
+        .assert_json_path("data.attributes.is_template", true);
 
     let materialized = Event::query()
         .filter(Event::group_id.eq(group.id) & Event::recurrence_id.is_not_null())
@@ -172,18 +196,24 @@ async fn weekly_events_expand_into_occurrences(app: Application) -> laravel::Res
         .acting_as(&ana)
         .await;
 
-    list.assert_ok().assert_json_path("meta.total", 8);
+    list.assert_ok().assert_json_path("meta.page.total", 8);
 
     let items = list.json()["data"].as_array().cloned().unwrap_or_default();
     let virtual_count = items
         .iter()
-        .filter(|item| item["is_virtual"] == Value::Bool(true))
+        .filter(|item| item["attributes"]["is_virtual"] == Value::Bool(true))
         .count();
     assert_eq!(virtual_count, 4);
+    assert!(items.iter().all(|item| {
+        item["attributes"]["start_datetime"]
+            .as_str()
+            .unwrap()
+            .ends_with("19:00:00")
+    }));
     assert!(
         items
             .iter()
-            .all(|item| item["start_datetime"].as_str().unwrap().ends_with("19:00:00"))
+            .any(|item| item["id"].as_str().unwrap().starts_with("recurring_"))
     );
 
     Ok(())
@@ -192,11 +222,13 @@ async fn weekly_events_expand_into_occurrences(app: Application) -> laravel::Res
 #[laravel::test]
 async fn occurrences_are_cancelled_edited_and_split(app: Application) -> laravel::Result<()> {
     let ana = support::user("ana@example.com").await?;
+    let luis = support::user("luis@example.com").await?;
     let group = support::group_of(&ana).await?;
+    support::join(&group, &luis, GroupRole::Vocalist).await?;
 
     let starts = in_days(1);
 
-    app.post(format!("/api/v1/groups/{}/events/recurring", group.id))
+    app.post(format!("/api/v1/groups/{}/recurring-events", group.id))
         .acting_as(&ana)
         .json(json!({
             "title": "Oración",
@@ -209,10 +241,7 @@ async fn occurrences_are_cancelled_edited_and_split(app: Application) -> laravel
         .assert_created();
 
     let recurrence = EventRecurrence::query().first().await?.unwrap();
-    let base = format!(
-        "/api/v1/groups/{}/events/recurrences/{}/occurrences",
-        group.id, recurrence.id
-    );
+    let base = format!("/api/v1/recurrences/{}/occurrences", recurrence.id);
 
     let off_day = starts.checked_add(1.day())?;
     app.post(format!("{base}/{off_day}"))
@@ -221,6 +250,12 @@ async fn occurrences_are_cancelled_edited_and_split(app: Application) -> laravel
         .assert_not_found();
 
     let tenth = starts.checked_add(10.days())?;
+    app.patch(format!("{base}/{tenth}"))
+        .acting_as(&luis)
+        .json(json!({ "scope": "all", "title": "x" }))
+        .await
+        .assert_forbidden();
+
     app.patch(format!("{base}/{tenth}"))
         .acting_as(&ana)
         .json(json!({ "scope": "this", "status": "cancelled" }))
@@ -233,8 +268,8 @@ async fn occurrences_are_cancelled_edited_and_split(app: Application) -> laravel
         .json(json!({ "scope": "this", "title": "Oración especial", "start_time": "05:30" }))
         .await
         .assert_ok()
-        .assert_json_path("data.title", "Oración especial")
-        .assert_json_path("data.start_datetime", format!("{twelfth}T05:30:00"));
+        .assert_json_path("data.attributes.title", "Oración especial")
+        .assert_json_path("data.attributes.start_datetime", format!("{twelfth}T05:30:00"));
 
     let to = starts.checked_add(14.days())?;
     let list = app
@@ -249,7 +284,7 @@ async fn occurrences_are_cancelled_edited_and_split(app: Application) -> laravel
         .as_array()
         .unwrap()
         .iter()
-        .map(|item| item["start_datetime"].as_str().unwrap()[..10].to_owned())
+        .map(|item| item["attributes"]["start_datetime"].as_str().unwrap()[..10].to_owned())
         .collect();
 
     assert!(!dates.contains(&tenth.to_string()), "the cancelled date is gone");
@@ -266,7 +301,7 @@ async fn occurrences_are_cancelled_edited_and_split(app: Application) -> laravel
         .json(json!({ "scope": "this_and_following", "start_time": "07:00", "end_time": "08:00" }))
         .await
         .assert_ok()
-        .assert_json_path("data.is_template", true);
+        .assert_json_path("data.attributes.is_template", true);
 
     let mut original = recurrence.clone();
     original.refresh().await?;
@@ -284,14 +319,15 @@ async fn due_reminders_go_out_once(app: Application) -> laravel::Result<()> {
 
     let event = create_event(&app, &ana, group.id, 3).await;
 
-    app.post(format!("/api/v1/groups/{}/events/{event}/reminders", group.id))
+    app.post(format!("/api/v1/events/{event}/reminders"))
         .acting_as(&ana)
         .json(json!({ "minutes_before": 1440, "channel": "in_app" }))
         .await
         .assert_created()
-        .assert_json_path("data.label", "1 días antes");
+        .assert_json_path("data.type", "reminders")
+        .assert_json_path("data.attributes.label", "1 días antes");
 
-    app.post(format!("/api/v1/groups/{}/events/{event}/reminders", group.id))
+    app.post(format!("/api/v1/events/{event}/reminders"))
         .acting_as(&ana)
         .json(json!({ "minutes_before": 1440, "channel": "in_app" }))
         .await
@@ -323,7 +359,11 @@ async fn cancelling_an_event_keeps_it_and_notifies(app: Application) -> laravel:
 
     let event = create_event(&app, &ana, group.id, 4).await;
 
-    app.delete(format!("/api/v1/groups/{}/events/{event}", group.id))
+    app.delete(format!("/api/v1/events/{event}"))
+        .acting_as(&luis)
+        .await
+        .assert_forbidden();
+    app.delete(format!("/api/v1/events/{event}"))
         .acting_as(&ana)
         .await
         .assert_ok();
@@ -346,21 +386,22 @@ async fn cancelling_an_event_keeps_it_and_notifies(app: Application) -> laravel:
     Ok(())
 }
 
-async fn create_event(app: &Application, user: &app::models::User, group_id: i64, days_ahead: i64) -> i64 {
-    let day = in_days(days_ahead);
+#[laravel::test]
+async fn outsiders_cannot_reach_an_event_by_its_id(app: Application) -> laravel::Result<()> {
+    let ana = support::user("ana@example.com").await?;
+    let eva = support::user("eva@example.com").await?;
+    let group = support::group_of(&ana).await?;
 
-    let response = app
-        .post(format!("/api/v1/groups/{group_id}/events"))
-        .acting_as(user)
-        .json(json!({
-            "title": "Servicio",
-            "type": "service",
-            "start_datetime": format!("{day}T10:00:00"),
-            "end_datetime": format!("{day}T12:00:00"),
-        }))
-        .await;
+    let event = create_event(&app, &ana, group.id, 2).await;
 
-    response.assert_created();
+    app.get(format!("/api/v1/events/{event}"))
+        .acting_as(&eva)
+        .await
+        .assert_not_found();
+    app.get(format!("/api/v1/events/{event}/setlists"))
+        .acting_as(&eva)
+        .await
+        .assert_not_found();
 
-    response.json()["data"]["id"].as_i64().unwrap()
+    Ok(())
 }

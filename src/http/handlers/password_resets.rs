@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::http::guards;
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult};
 use crate::lang;
 use crate::models::User;
 
@@ -31,9 +31,9 @@ pub struct RequestCode {
 pub struct CheckCode {
     #[transform(lowercase)]
     #[validate(required, email)]
-    email: String,
+    pub email: String,
     #[validate(required, digits(6))]
-    code: String,
+    pub code: String,
 }
 
 #[laravel::input]
@@ -56,7 +56,7 @@ struct ResetCode {
 }
 
 /// Emails a reset code. Answers the same whether or not the account exists...
-pub async fn store(Valid(form): Valid<RequestCode>) -> laravel::Result<ApiResponse> {
+pub async fn store(Valid(form): Valid<RequestCode>) -> ApiResult {
     let user = User::first_where(User::email.eq(&form.email) & User::is_active.eq(true)).await?;
 
     if user.is_some() {
@@ -75,16 +75,10 @@ pub async fn store(Valid(form): Valid<RequestCode>) -> laravel::Result<ApiRespon
         mail::to(form.email.as_str()).queue(ResetCodeMail { code }).await?;
     }
 
-    Ok(json::message("auth.password_reset_code_sent"))
+    json_api::message("auth.password_reset_code_sent")
 }
 
-pub async fn check(Valid(form): Valid<CheckCode>) -> laravel::Result<ApiResponse> {
-    verify(&form.email, &form.code).await?;
-
-    Ok(json::message("auth.code_verified_success"))
-}
-
-pub async fn update(Valid(form): Valid<ResetPassword>) -> laravel::Result<ApiResponse> {
+pub async fn update(Valid(form): Valid<ResetPassword>) -> ApiResult {
     verify(&form.email, &form.code).await?;
 
     let Some(mut user) = User::first_where(User::email.eq(&form.email)).await? else {
@@ -100,11 +94,11 @@ pub async fn update(Valid(form): Valid<ResetPassword>) -> laravel::Result<ApiRes
     guards::revoke_all(user.id).await?;
     db::table(TABLE).filter(col("email").eq(&form.email)).delete().await?;
 
-    Ok(json::message("auth.password_reset_success"))
+    json_api::message("auth.password_reset_success")
 }
 
 /// Checks the code, counting failures so it can't be guessed...
-async fn verify(email: &str, code: &str) -> laravel::Result<()> {
+pub async fn verify(email: &str, code: &str) -> laravel::Result<()> {
     let record: Option<ResetCode> = db::table(TABLE).filter(col("email").eq(email)).first().await?;
 
     let Some(record) = record else {

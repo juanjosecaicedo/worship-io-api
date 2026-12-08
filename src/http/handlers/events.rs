@@ -1,10 +1,3 @@
-pub mod attendees;
-pub mod occurrences;
-pub mod recurring;
-pub mod reminders;
-pub mod roles;
-pub mod setlists;
-
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::model::{create, update};
@@ -16,7 +9,7 @@ use laravel::validation::{Sometimes, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::{events, recurrences};
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, EVENTS};
 use crate::lang;
 use crate::models::{
     Event, EventAttendee, EventRecurrence, EventRole, EventStatus, EventType, Group, GroupPolicy, User,
@@ -75,12 +68,13 @@ pub struct Filters {
     per_page: u64,
 }
 
-/// Lists a group's events in a date range, with recurring events expanded into their occurrences...
+/// A group's events in a date range, with recurring events expanded into their occurrences.
+/// Occurrences not yet materialized have an ID like `recurring_{recurrence}_{date}` and `is_virtual: true`...
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     group: Group,
     Query(filters): Query<Filters>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
     user.authorize(GroupPolicy::view, &group).await?;
 
     let now = laravel::now().in_tz(&group.timezone)?;
@@ -98,12 +92,10 @@ pub async fn index(
 
     let mut items: Vec<(DateTime, Value)> = regular
         .iter()
-        .map(|event| (event.start_datetime, resource(event)))
+        .map(|event| (event.start_datetime, attributes(event)))
         .collect();
 
-    let wants_virtual = filters.status.is_none_or(|status| status == EventStatus::Scheduled);
-
-    if wants_virtual {
+    if filters.status.is_none_or(|status| status == EventStatus::Scheduled) {
         let templates = Event::query()
             .filter(Event::group_id.eq(group.id) & Event::is_template.eq(true))
             .filter(filters.kind.map(|kind| Event::kind.eq(kind)))
@@ -127,7 +119,7 @@ pub async fn index(
 
     let page = pagination::current_page();
     let total = items.len() as u64;
-    let offset = usize::try_from((page.saturating_sub(1)) * filters.per_page).unwrap_or(usize::MAX);
+    let offset = usize::try_from(page.saturating_sub(1) * filters.per_page).unwrap_or(usize::MAX);
 
     let rows: Vec<Value> = items
         .into_iter()
@@ -136,16 +128,14 @@ pub async fn index(
         .map(|(_, item)| item)
         .collect();
 
-    let paginator = Paginator::new(rows, total, filters.per_page, page);
-
-    Ok(json::paginated_with(paginator, json!({ "from": from, "to": to })))
+    Ok(
+        json_api::page(&EVENTS, Paginator::new(rows, total, filters.per_page, page))?
+            .meta("range", json!({ "from": from, "to": to })),
+    )
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    Valid(input): Valid<NewEvent>,
-) -> laravel::Result<ApiResponse> {
+/// Schedules an event and convenes every active member...
+pub async fn store(Authenticated(user): Authenticated<User>, group: Group, Valid(input): Valid<NewEvent>) -> ApiResult {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     let now = laravel::now().in_tz(&group.timezone)?.datetime();
@@ -177,15 +167,13 @@ pub async fn store(
         .load((Event::creator, Event::attendees.with(EventAttendee::user)))
         .await?;
 
-    Ok(json::created("events.created_success", resource(&event)))
+    Ok(json_api::resource(&EVENTS, attributes(&event))?
+        .created()
+        .message("events.created_success"))
 }
 
-pub async fn show(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    mut event: Event,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::view, &group).await?;
+pub async fn show(Authenticated(user): Authenticated<User>, mut event: Event) -> ApiResult {
+    user.authorize(GroupPolicy::view, &event.owner().await?).await?;
 
     event
         .load((
@@ -197,16 +185,15 @@ pub async fn show(
         ))
         .await?;
 
-    Ok(json::data(resource(&event)))
+    json_api::resource(&EVENTS, attributes(&event))
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    group: Group,
     mut event: Event,
     Valid(input): Valid<EditEvent>,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+) -> ApiResult {
+    user.authorize(GroupPolicy::manage, &event.owner().await?).await?;
 
     let starts = input.start_datetime.present().copied().unwrap_or(event.start_datetime);
     let ends = input.end_datetime.present().copied().unwrap_or(event.end_datetime);
@@ -218,27 +205,23 @@ pub async fn update(
     update!(event { ..input }).await?;
     event.load((Event::creator, Event::roles.with(EventRole::user))).await?;
 
-    Ok(json::saved("events.updated_success", resource(&event)))
+    Ok(json_api::resource(&EVENTS, attributes(&event))?.message("events.updated_success"))
 }
 
-/// Cancels the event; its history (attendance, setlists) stays...
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    mut event: Event,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+/// Cancels the event; its attendance and setlists stay...
+pub async fn destroy(Authenticated(user): Authenticated<User>, mut event: Event) -> ApiResult {
+    user.authorize(GroupPolicy::manage, &event.owner().await?).await?;
 
     update!(event {
         status: EventStatus::Cancelled
     })
     .await?;
 
-    Ok(json::message("events.cancelled_success"))
+    json_api::message("events.cancelled_success")
 }
 
 /// An event with the flags the app uses to tell real events from recurring ones...
-pub fn resource(event: &Event) -> Value {
+pub fn attributes(event: &Event) -> Value {
     let mut data = serde_json::to_value(event).unwrap_or_default();
 
     data["is_recurring"] = json!(event.recurrence_id.is_some() || event.is_template);
@@ -259,9 +242,11 @@ fn range(filters: &Filters, now: &ZonedDateTime) -> laravel::Result<(Date, Date)
     }
 
     if filters.month.is_some() || filters.year.is_some() {
-        let year = filters.year.unwrap_or(today.year());
-        let month = filters.month.unwrap_or(today.month());
-        let first = Date::new(year, month, 1)?;
+        let first = Date::new(
+            filters.year.unwrap_or(today.year()),
+            filters.month.unwrap_or(today.month()),
+            1,
+        )?;
 
         return Ok((first, first.last_of_month()));
     }

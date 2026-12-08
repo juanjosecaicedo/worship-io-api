@@ -1,16 +1,12 @@
-pub mod songs;
-
 use laravel::auth::Authenticated;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
-use crate::http::handlers::groups::songs as group_songs;
-use crate::http::json::{self, ApiResponse};
-use crate::models::{
-    Event, Group, GroupPolicy, GroupSong, GroupSongSection, Setlist, SetlistSong, SetlistSongVocalist, User, VocalRole,
-};
+use super::songs;
+use crate::http::json_api::{self, ApiResult, SETLISTS};
+use crate::models::{Event, GroupPolicy, GroupSong, GroupSongSection, Setlist, SetlistSong, SetlistSongVocalist, User};
 
 #[laravel::input(fills = Setlist)]
 #[validate(authenticated)]
@@ -30,12 +26,8 @@ pub struct EditSetlist {
     pub is_active: Sometimes<bool>,
 }
 
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    event: Event,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::view, &group).await?;
+pub async fn index(Authenticated(user): Authenticated<User>, event: Event) -> ApiResult {
+    user.authorize(GroupPolicy::view, &event.owner().await?).await?;
 
     let setlists = Setlist::query()
         .filter(Setlist::event_id.eq(event.id))
@@ -45,16 +37,15 @@ pub async fn index(
         .get()
         .await?;
 
-    Ok(json::data(setlists))
+    json_api::collection(&SETLISTS, setlists)
 }
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    group: Group,
     event: Event,
     Valid(input): Valid<NewSetlist>,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+) -> ApiResult {
+    user.authorize(GroupPolicy::manage, &event.owner().await?).await?;
 
     let mut setlist = create!(Setlist {
         event_id: event.id,
@@ -64,16 +55,15 @@ pub async fn store(
     .await?;
     setlist.load(Setlist::creator).await?;
 
-    Ok(json::created("setlists.created_success", setlist))
+    Ok(json_api::resource(&SETLISTS, setlist)?
+        .created()
+        .message("setlists.created_success"))
 }
 
-pub async fn show(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
-    mut setlist: Setlist,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::view, &group).await?;
+/// The setlist with its songs (and their sections) and vocalists, plus its total length in seconds...
+pub async fn show(Authenticated(user): Authenticated<User>, mut setlist: Setlist) -> ApiResult {
+    user.authorize(GroupPolicy::view, &setlist.parent().await?.owner().await?)
+        .await?;
 
     setlist
         .load((
@@ -89,65 +79,50 @@ pub async fn show(
         .await?;
 
     let mut data = serde_json::to_value(&setlist)?;
-    data["songs"] = json!(setlist.songs.iter().map(song_resource).collect::<Vec<_>>());
+    data["songs"] = json!(setlist.songs.iter().map(song_attributes).collect::<Vec<_>>());
     data["total_duration"] = json!(total_duration(&setlist.songs));
 
-    Ok(json::data(data))
+    json_api::resource(&SETLISTS, data)
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
     mut setlist: Setlist,
     Valid(input): Valid<EditSetlist>,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+) -> ApiResult {
+    user.authorize(GroupPolicy::manage, &setlist.parent().await?.owner().await?)
+        .await?;
 
     update!(setlist { ..input }).await?;
     setlist.load(Setlist::creator).await?;
 
-    Ok(json::saved("setlists.updated_success", setlist))
+    Ok(json_api::resource(&SETLISTS, setlist)?.message("setlists.updated_success"))
 }
 
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
-    setlist: Setlist,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+pub async fn destroy(Authenticated(user): Authenticated<User>, setlist: Setlist) -> ApiResult {
+    user.authorize(GroupPolicy::manage, &setlist.parent().await?.owner().await?)
+        .await?;
 
     setlist.delete().await?;
 
-    Ok(json::message("setlists.deleted_success"))
+    json_api::message("setlists.deleted_success")
 }
 
-/// A setlist song with its effective key and its vocalists grouped by role...
-pub fn song_resource(song: &SetlistSong) -> Value {
+/// A setlist song with the key it's played in: its own override, or the group's key for the song...
+pub fn song_attributes(song: &SetlistSong) -> Value {
     let mut data = serde_json::to_value(song).unwrap_or_default();
 
-    if let Some(group_song) = song.group_song.try_loaded() {
-        data["effective_key"] = json!(song.key_override.or(group_song.custom_key));
-        data["group_song"] = group_songs::resource(group_song);
-    } else {
-        data["effective_key"] = json!(song.key_override);
-    }
-
-    if let Some(vocalists) = song.vocalists.try_loaded() {
-        let of = |role: VocalRole| vocalists.iter().filter(|v| v.vocal_role == role).collect::<Vec<_>>();
-
-        data["vocalists"] = json!({
-            "lead": of(VocalRole::Lead),
-            "harmony": of(VocalRole::Harmony),
-            "choir": of(VocalRole::Choir),
-        });
+    match song.group_song.try_loaded() {
+        Some(group_song) => {
+            data["effective_key"] = json!(song.key_override.or(group_song.custom_key));
+            data["group_song"] = songs::attributes(group_song);
+        }
+        None => data["effective_key"] = json!(song.key_override),
     }
 
     data
 }
 
-/// Seconds, from each song's override or its own duration...
 fn total_duration(songs: &[SetlistSong]) -> i64 {
     songs
         .iter()

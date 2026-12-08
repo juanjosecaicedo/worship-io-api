@@ -1,4 +1,4 @@
-//! A single date of a recurring event: materializing it into a real event, or editing it,
+//! One date of a recurring event: materializing it into a real event, or editing it,
 //! the rest of the series from it, or the whole series...
 
 use laravel::auth::Authenticated;
@@ -7,12 +7,12 @@ use laravel::time::civil::Date;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
-use super::recurring::parse_time;
-use super::resource;
+use super::events::attributes;
+use super::recurring_events::parse_time;
 use crate::actions::recurrences::{self, Changes};
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, EVENTS};
 use crate::lang;
-use crate::models::{Event, EventAttendee, EventRecurrence, EventRole, Group, GroupPolicy, User};
+use crate::models::{Event, EventAttendee, EventRecurrence, EventRole, GroupPolicy, User};
 
 #[derive(Deserialize)]
 pub struct OccurrenceParams {
@@ -55,15 +55,15 @@ pub struct EditOccurrence {
 /// Materializes the occurrence so it can get roles, setlists, and attendance...
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    group: Group,
     event_recurrence: EventRecurrence,
     Params(params): Params<OccurrenceParams>,
-) -> laravel::Result<Response> {
-    user.authorize(GroupPolicy::manage, &group).await?;
-    ensure_occurrence(&group, &event_recurrence, params.date).await?;
+) -> ApiResult {
+    authorize(&user, &event_recurrence, params.date).await?;
 
     if let Some(existing) = recurrences::materialized(event_recurrence.id, params.date).await? {
-        return Ok(json::saved("events.occurrence_already_materialized", resource(&existing)).into_response());
+        return Ok(
+            json_api::resource(&EVENTS, attributes(&existing))?.message("events.occurrence_already_materialized")
+        );
     }
 
     let mut event = recurrences::materialize(&event_recurrence, params.date).await?;
@@ -74,18 +74,19 @@ pub async fn store(
         ))
         .await?;
 
-    Ok(json::created("events.occurrence_ready", resource(&event)).into_response())
+    Ok(json_api::resource(&EVENTS, attributes(&event))?
+        .created()
+        .message("events.occurrence_ready"))
 }
 
+/// Edits or cancels this date (`scope: this`), this date onwards (`this_and_following`), or the series (`all`)...
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    group: Group,
     event_recurrence: EventRecurrence,
     Params(params): Params<OccurrenceParams>,
     Valid(input): Valid<EditOccurrence>,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
-    ensure_occurrence(&group, &event_recurrence, params.date).await?;
+) -> ApiResult {
+    authorize(&user, &event_recurrence, params.date).await?;
 
     let changes = Changes {
         title: input.title,
@@ -112,19 +113,18 @@ pub async fn update(
         Scope::All => Some(recurrences::update_series(&event_recurrence, changes).await?),
     };
 
-    Ok(json::saved("events.occurrence_updated", event.as_ref().map(resource)))
+    Ok(json_api::resource(&EVENTS, event.as_ref().map(attributes))?.message("events.occurrence_updated"))
 }
 
-/// The recurrence must belong to the group, and the date must be one of its occurrences...
-async fn ensure_occurrence(group: &Group, recurrence: &EventRecurrence, date: Date) -> laravel::Result<()> {
-    let template = Event::find_or_fail(recurrence.event_id).await?;
-
-    laravel::abort_if(template.group_id != group.id, 404)?;
+/// Only the group's leaders change a series, and only on dates the series actually has...
+async fn authorize(user: &User, recurrence: &EventRecurrence, date: Date) -> laravel::Result<()> {
+    let template = recurrence.template().await?;
+    user.authorize(GroupPolicy::manage, &template.owner().await?).await?;
 
     let materialized = recurrences::materialized(recurrence.id, date).await?.is_some();
 
     if !materialized && !recurrences::occurs_on_date(recurrence, date) {
-        return Err(json::abort(404, "events.occurrence_not_found"));
+        return Err(json_api::abort(404, "events.occurrence_not_found"));
     }
 
     Ok(())

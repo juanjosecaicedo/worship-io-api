@@ -1,14 +1,10 @@
-pub mod events;
-pub mod members;
-pub mod songs;
-
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, GROUPS};
 use crate::models::{Group, GroupMember, GroupPolicy, GroupRole, User};
 
 #[laravel::input(fills = Group)]
@@ -39,7 +35,8 @@ pub struct EditGroup {
     pub timezone: Sometimes<String>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<ApiResponse> {
+/// The groups the user is an active member of...
+pub async fn index(Authenticated(user): Authenticated<User>) -> ApiResult {
     let groups = Group::query()
         .filter(Group::is_active.eq(true))
         .has_where(
@@ -52,13 +49,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .get()
         .await?;
 
-    Ok(json::data(groups))
+    json_api::collection(&GROUPS, groups)
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<NewGroup>,
-) -> laravel::Result<ApiResponse> {
+pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewGroup>) -> ApiResult {
     let mut group = db::transaction(async |_| {
         let group = create!(Group {
             created_by: user.id,
@@ -80,10 +74,12 @@ pub async fn store(
 
     group.load(Group::creator).await?;
 
-    Ok(json::created("groups.created_success", group))
+    Ok(json_api::resource(&GROUPS, group)?
+        .created()
+        .message("groups.created_success"))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, mut group: Group) -> laravel::Result<ApiResponse> {
+pub async fn show(Authenticated(user): Authenticated<User>, mut group: Group) -> ApiResult {
     user.authorize(GroupPolicy::view, &group).await?;
 
     group
@@ -91,26 +87,27 @@ pub async fn show(Authenticated(user): Authenticated<User>, mut group: Group) ->
         .await?;
     group.load_count(Group::active_members).await?;
 
-    Ok(json::data(group))
+    json_api::resource(&GROUPS, group)
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     mut group: Group,
     Valid(input): Valid<EditGroup>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     update!(group { ..input }).await?;
     group.load(Group::creator).await?;
 
-    Ok(json::saved("groups.updated_success", group))
+    Ok(json_api::resource(&GROUPS, group)?.message("groups.updated_success"))
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>, mut group: Group) -> laravel::Result<ApiResponse> {
+/// Archives the group; its history stays...
+pub async fn destroy(Authenticated(user): Authenticated<User>, mut group: Group) -> ApiResult {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     update!(group { is_active: false }).await?;
 
-    Ok(json::message("groups.deleted_success"))
+    json_api::message("groups.deleted_success")
 }

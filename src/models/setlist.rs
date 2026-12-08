@@ -77,3 +77,21 @@ pub struct SetlistSongVocalist {
     #[belongs_to]
     pub user: BelongsTo<User>,
 }
+
+impl Setlist {
+    pub async fn parent(&self) -> laravel::Result<Event> {
+        Event::find_or_fail(self.event_id).await
+    }
+}
+
+impl SetlistSong {
+    pub async fn parent(&self) -> laravel::Result<Setlist> {
+        Setlist::find_or_fail(self.setlist_id).await
+    }
+}
+
+impl SetlistSongVocalist {
+    pub async fn parent(&self) -> laravel::Result<SetlistSong> {
+        SetlistSong::find_or_fail(self.setlist_song_id).await
+    }
+}

@@ -251,3 +251,21 @@ pub struct UserSongKey {
     #[belongs_to]
     pub group_song: BelongsTo<GroupSong>,
 }
+
+impl GroupSong {
+    pub async fn owner(&self) -> laravel::Result<Group> {
+        Group::find_or_fail(self.group_id).await
+    }
+}
+
+impl GroupSongSection {
+    pub async fn parent(&self) -> laravel::Result<GroupSong> {
+        GroupSong::find_or_fail(self.group_song_id).await
+    }
+}
+
+impl SongNote {
+    pub async fn parent(&self) -> laravel::Result<GroupSong> {
+        GroupSong::find_or_fail(self.group_song_id).await
+    }
+}

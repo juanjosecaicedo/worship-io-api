@@ -196,3 +196,21 @@ pub struct EventRecurrenceException {
     #[belongs_to]
     pub event_recurrence: BelongsTo<EventRecurrence>,
 }
+
+impl Event {
+    pub async fn owner(&self) -> laravel::Result<Group> {
+        Group::find_or_fail(self.group_id).await
+    }
+}
+
+impl EventRole {
+    pub async fn parent(&self) -> laravel::Result<Event> {
+        Event::find_or_fail(self.event_id).await
+    }
+}
+
+impl EventRecurrence {
+    pub async fn template(&self) -> laravel::Result<Event> {
+        Event::find_or_fail(self.event_id).await
+    }
+}

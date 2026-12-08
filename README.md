@@ -35,8 +35,15 @@ Pruebas: `cargo test` (necesita PostgreSQL; cada test usa su propia copia de la 
 ## Convenciones de la API
 
 - Todas las rutas van bajo `/api/v1`. Las protegidas usan `Authorization: Bearer {token}`.
-- Respuestas: `{ "message"?, "data" }`. Las listas paginadas agregan `meta: { current_page, last_page, per_page, total }`.
-- Errores de validación: `422` con `{ message, errors: { campo: [...] } }`.
+- Formato [JSON:API](https://jsonapi.org) (`Content-Type: application/vnd.api+json`):
+  - cada recurso es `{ type, id, attributes, relationships }`, con `id` como string;
+  - los recursos relacionados aparecen una sola vez en `included`;
+  - los mensajes van en `meta.message` y el token de sesión en `meta.token`;
+  - las listas paginadas traen `meta.page: { current, last, per_page, total }` y `links: { first, prev, next, last }`.
+- Errores: `{ errors: [{ status, title, detail, source: { pointer: "/data/attributes/campo" } }] }`. Validación responde `422`.
+- Los cuerpos de las peticiones son JSON plano (`{ "title": "..." }`), no documentos JSON:API.
+- Reordenar: `PUT .../order` con `{ "order": [{ "id": 1, "position": 0 }] }`.
+- Rutas poco profundas: un recurso con id propio se edita en su ruta corta (`/songs/{id}`, `/roles/{id}`), no anidado bajo el grupo.
 - Idioma de los mensajes según `Accept-Language` (`es` por defecto, o `en`).
 - Fechas: los eventos usan hora local del grupo sin zona (`2026-12-13T09:00:00`), interpretada en `groups.timezone`. Las marcas de auditoría (`created_at`, `read_at`, ...) van en UTC (RFC 3339).
 - Un recurso de otro grupo responde `404`, no `403`, para no revelar que existe.
@@ -47,34 +54,31 @@ Pruebas: `cargo test` (necesita PostgreSQL; cada test usa su propia copia de la 
 
 | Método | Ruta | |
 | --- | --- | --- |
-| POST | `/auth/register` | Registro; devuelve `token` |
+| POST | `/auth/register` | Registro; token en `meta.token` |
 | POST | `/auth/login` | Login por correo; un token por `device_name` |
 | POST | `/auth/google` | Login con `id_token` de Google |
-| POST | `/auth/forgot-password` | Envía un código de 6 dígitos por correo |
-| POST | `/auth/verify-code` | Verifica el código (máximo 5 intentos, 60 minutos) |
-| POST | `/auth/reset-password` | Cambia la contraseña y cierra todas las sesiones |
-| GET | `/plans` | Planes de suscripción con sus características |
-| POST | `/webhooks/stripe` | Webhook firmado de Stripe |
+| POST | `/auth/password-resets` | Envía un código de 6 dígitos por correo |
+| POST | `/auth/password-resets/verification` | Verifica el código (máximo 5 intentos, 60 minutos) |
+| PUT | `/auth/password-resets` | Cambia la contraseña y cierra todas las sesiones |
+| GET | `/plans`, `/plans/{slug}` | Planes de suscripción |
+| POST | `/webhooks/stripe`, `/webhooks/mercadopago`, `/webhooks/paypal` | Webhooks de pago |
 
 ### Cuenta
 
 | Método | Ruta | |
 | --- | --- | --- |
-| POST | `/auth/logout` | Revoca el token actual |
-| GET | `/auth/me` | Usuario, perfil vocal, preferencias y grupos |
-| PATCH | `/user/profile` | Nombre, correo, usuario, teléfono, avatar |
-| PATCH | `/user/vocal-profile` | Tipo de voz, tono cómodo, rango |
-| PUT | `/user/device` | Registra (o borra) el `fcm_token` del dispositivo |
-| DELETE | `/user` | Desactiva la cuenta |
-| GET | `/users/search?q=` | Busca usuarios para agregarlos a un grupo |
-| GET, PATCH | `/user/preferences` | Preferencias agrupadas; actualiza una |
-| GET | `/user/preferences/defaults` | Valores por defecto |
-| PATCH | `/user/preferences/bulk` | Actualiza varias |
-| DELETE | `/user/preferences/{key}`, `/user/preferences/reset-all` | Restablece |
+| DELETE | `/auth/session` | Revoca el token actual |
+| GET, PATCH, DELETE | `/me` | Perfil (con `meta.groups` y `meta.preferences`); `DELETE` desactiva la cuenta |
+| PUT | `/me/vocal-profile` | Tipo de voz, tono cómodo, rango |
+| PUT | `/me/device` | Registra (o borra) el `fcm_token` |
+| GET, PATCH, DELETE | `/me/preferences` | Un solo recurso; `PATCH` con `{ preferences: { clave: valor } }`; `DELETE` restablece todo |
+| DELETE | `/me/preferences/{key}` | Restablece una |
+| GET, POST, PATCH, DELETE | `/me/subscription` | Suscribirse, cambiar de plan, cancelar (sigue activa hasta fin de período) |
+| GET | `/me/invoices`, `/me/invoices/{invoice}` | |
 | GET | `/notifications?unread=1` | Bandeja, con `meta.unread_count` |
-| PATCH | `/notifications/{id}/read` | Marca como leída |
-| POST | `/notifications/mark-all-read` | |
-| DELETE | `/notifications/{id}`, `/notifications/read` | |
+| PATCH, DELETE | `/notifications/{id}` | `PATCH` con `{ read: true }` |
+| PUT, DELETE | `/notifications/read` | Marca todas como leídas / borra las leídas |
+| GET | `/users?q=` | Busca usuarios para agregarlos a un grupo |
 
 ### Grupos y repertorio
 
@@ -83,51 +87,43 @@ Pruebas: `cargo test` (necesita PostgreSQL; cada test usa su propia copia de la 
 | GET, POST | `/groups` | Mis grupos / crear (el creador queda como admin) |
 | GET, PATCH, DELETE | `/groups/{group}` | |
 | GET, POST | `/groups/{group}/members` | |
-| PATCH, DELETE | `/groups/{group}/members/{member}` | |
-| GET, POST | `/songs/global` | Catálogo global (`search`, `key`, `genre`, `tag`, `per_page`) |
-| GET, PATCH, DELETE | `/songs/global/{song}` | Solo el creador edita |
-| POST | `/songs/global/{song}/sections` (+ `/reorder`) | |
-| PATCH, DELETE | `/songs/global/{song}/sections/{section}` | |
-| GET, POST | `/groups/{group}/songs` | Repertorio del grupo |
-| POST | `/groups/{group}/songs/fork/{global_song}` | Copia una canción global con sus secciones |
-| GET, PATCH, DELETE | `/groups/{group}/songs/{song}` | Incluye `my_key` y mis notas |
-| POST | `/groups/{group}/songs/{song}/sections` (+ `/reorder`) | |
-| PATCH, DELETE | `/groups/{group}/songs/{song}/sections/{section}` | |
-| GET, POST | `/groups/{group}/songs/{song}/notes` | Notas personales |
-| PATCH, DELETE | `/groups/{group}/songs/{song}/notes/{note}` | |
-| GET, POST, DELETE | `/groups/{group}/songs/{song}/my-key` | Tono preferido del vocalista |
+| PATCH, DELETE | `/members/{member}` | |
+| GET, POST | `/catalog/songs` | Catálogo global (`search`, `key`, `genre`, `tag`, `per_page`) |
+| GET, PATCH, DELETE | `/catalog/songs/{song}` | Solo el creador edita |
+| POST | `/catalog/songs/{song}/sections` | |
+| PUT | `/catalog/songs/{song}/sections/order` | |
+| PATCH, DELETE | `/catalog/sections/{section}` | |
+| GET, POST | `/groups/{group}/songs` | Repertorio; `POST` con `global_song_id` copia una canción del catálogo |
+| GET, PATCH, DELETE | `/songs/{song}` | Incluye `is_forked` y `my_key` |
+| POST | `/songs/{song}/sections` | |
+| PUT | `/songs/{song}/sections/order` | |
+| PATCH, DELETE | `/sections/{section}` | |
+| GET, POST | `/songs/{song}/notes` | Notas personales |
+| PATCH, DELETE | `/notes/{note}` | |
+| GET, PUT, DELETE | `/songs/{song}/my-key` | Tono preferido del vocalista |
 
 ### Eventos
 
 | Método | Ruta | |
 | --- | --- | --- |
-| GET | `/groups/{group}/events` | `from`, `to`, `month`, `year`, `upcoming`, `past`, `type`, `status`; expande las recurrencias |
+| GET | `/groups/{group}/events` | `from`, `to`, `month`, `year`, `upcoming`, `past`, `type`, `status`; expande recurrencias (`meta.range`) |
 | POST | `/groups/{group}/events` | Convoca a todos los miembros activos |
-| POST | `/groups/{group}/events/recurring` | Diario, semanal o mensual, con intervalo, fin o límite |
-| GET, PATCH, DELETE | `/groups/{group}/events/{event}` | `DELETE` cancela, no borra |
-| POST, PATCH | `/groups/{group}/events/recurrences/{recurrence}/occurrences/{date}` | Materializa o edita (`scope`: `this`, `this_and_following`, `all`) |
-| POST | `/groups/{group}/events/{event}/roles` | |
-| PATCH, DELETE | `/groups/{group}/events/{event}/roles/{role}` | |
-| GET | `/groups/{group}/events/{event}/attendees` | Agrupados por estado |
-| POST | `/groups/{group}/events/{event}/attendees/respond` | El miembro confirma o declina |
-| POST | `/groups/{group}/events/{event}/attendees/mark` | El líder registra quién asistió |
-| GET, POST | `/groups/{group}/events/{event}/reminders` | |
-| DELETE | `/groups/{group}/events/{event}/reminders/{reminder}` | |
-| GET, POST | `/groups/{group}/events/{event}/setlists` | |
-| GET, PATCH, DELETE | `/groups/{group}/events/{event}/setlists/{setlist}` | Incluye `total_duration` |
-| POST | `.../setlists/{setlist}/songs` (+ `/reorder`) | |
-| PATCH, DELETE | `.../setlists/{setlist}/songs/{song}` | |
-| POST | `.../setlists/{setlist}/songs/{song}/vocalists` | Toma el tono preferido del vocalista si no se indica |
-| PATCH, DELETE | `.../setlists/{setlist}/songs/{song}/vocalists/{vocalist}` | |
-
-### Suscripción
-
-| Método | Ruta | |
-| --- | --- | --- |
-| GET, POST | `/subscription` | |
-| PATCH | `/subscription/change-plan` | |
-| DELETE | `/subscription/cancel` | Sigue activa hasta el fin del período pagado |
-| GET | `/invoices`, `/invoices/{invoice}` | |
+| POST | `/groups/{group}/recurring-events` | Diario, semanal o mensual, con intervalo, fin o límite |
+| GET, PATCH, DELETE | `/events/{event}` | `DELETE` cancela, no borra |
+| POST, PATCH | `/recurrences/{recurrence}/occurrences/{date}` | Materializa o edita (`scope`: `this`, `this_and_following`, `all`) |
+| POST | `/events/{event}/roles` | |
+| PATCH, DELETE | `/roles/{role}` | |
+| GET, PUT | `/events/{event}/attendees` | Lista con `meta.counts`; `PUT` el líder registra asistencia |
+| GET, PUT | `/events/{event}/attendance` | Mi respuesta (`confirmed` o `declined`) |
+| GET, POST | `/events/{event}/reminders` | Con `meta.presets` |
+| DELETE | `/reminders/{reminder}` | |
+| GET, POST | `/events/{event}/setlists` | |
+| GET, PATCH, DELETE | `/setlists/{setlist}` | Incluye `total_duration` |
+| POST | `/setlists/{setlist}/songs` | |
+| PUT | `/setlists/{setlist}/songs/order` | |
+| PATCH, DELETE | `/setlist-songs/{id}` | Incluye `effective_key` |
+| POST | `/setlist-songs/{id}/vocalists` | Toma el tono preferido del vocalista si no se indica |
+| PATCH, DELETE | `/vocalists/{vocalist}` | |
 
 ## Estructura
 
@@ -136,8 +132,8 @@ src/
   models/        modelos por dominio, con sus enums y la política de grupos
   http/
     guards.rs    tokens de la app móvil (hash SHA-256, uno por dispositivo)
-    handlers/    un módulo por recurso, anidados como las rutas
-    json.rs      sobre de respuesta { message, data, meta }
+    handlers/    un módulo plano por recurso o sub-recurso
+    json_api.rs  documentos y errores JSON:API
   actions/       eventos, recurrencias, recordatorios, notificaciones, suscripciones
   jobs/          push por FCM y envío de recordatorios
   listeners/     notificaciones que siguen a cambios de modelos

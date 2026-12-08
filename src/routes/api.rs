@@ -1,30 +1,36 @@
+//! Every route here answers under `/api/v1`. Collections and creation live under their parent
+//! (`/groups/{group}/events`); an existing resource is reached by its own ID (`/events/{event}`)...
+
 use laravel::auth::Authenticate;
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::ApiTokens;
-use crate::http::handlers::groups::events::setlists::{self, songs as setlist_songs};
-use crate::http::handlers::groups::events::{self as events, attendees, occurrences, recurring, reminders, roles};
-use crate::http::handlers::groups::songs::{self as songs, forks, keys, notes, sections as song_sections};
-use crate::http::handlers::groups::{self, members};
 use crate::http::handlers::{
-    account, auth, global_songs, notifications, password_resets, preferences, subscriptions, users, webhooks,
+    attendance, attendees, catalog_section_order, catalog_sections, catalog_songs, device, events, google_sessions,
+    groups, invoices, me, members, notes, notifications, occurrences, password_reset_verifications, password_resets,
+    plans, preferences, read_notifications, recurring_events, registrations, reminders, roles, sessions,
+    setlist_song_order, setlist_songs, setlists, song_keys, song_section_order, song_sections, songs, subscription,
+    users, vocal_profile, vocalists, webhooks,
 };
 
-/// Every route here answers under `/api/v1`...
 pub fn routes(route: &mut Router) {
     route
         .middleware(Throttle::per_minute(10).bucket("auth"))
         .group(|route| {
-            route.post("/auth/register", auth::register);
-            route.post("/auth/login", auth::login);
-            route.post("/auth/google", auth::google);
-            route.post("/auth/forgot-password", password_resets::store);
-            route.post("/auth/verify-code", password_resets::check);
-            route.post("/auth/reset-password", password_resets::update);
+            route.post("/auth/register", registrations::store);
+            route.post("/auth/login", sessions::store);
+            route.post("/auth/google", google_sessions::store);
+            route.post("/auth/password-resets", password_resets::store);
+            route.post(
+                "/auth/password-resets/verification",
+                password_reset_verifications::store,
+            );
+            route.put("/auth/password-resets", password_resets::update);
         });
 
-    route.get("/plans", subscriptions::plans);
+    route.get("/plans", plans::index);
+    route.get("/plans/{subscription_plan:slug}", plans::show);
 
     route.post("/webhooks/stripe", webhooks::stripe);
     route.post("/webhooks/mercadopago", webhooks::mercadopago);
@@ -35,38 +41,46 @@ pub fn routes(route: &mut Router) {
         .middleware(Throttle::per_minute(120))
         .scope_bindings()
         .group(|route| {
-            account_routes(route);
+            account(route);
             group_routes(route);
-            song_routes(route);
-            event_routes(route);
-            subscription_routes(route);
+            catalog(route);
+            repertoire(route);
+            calendar(route);
+            setlist_routes(route);
         });
 
     route.fallback(async || laravel::abort(404));
 }
 
-fn account_routes(route: &mut Router) {
-    route.post("/auth/logout", auth::logout);
-    route.get("/auth/me", auth::me);
+fn account(route: &mut Router) {
+    route.delete("/auth/session", sessions::destroy);
 
-    route.get("/users/search", users::index);
-    route.patch("/user/profile", account::update);
-    route.patch("/user/vocal-profile", account::update_vocal_profile);
-    route.put("/user/device", account::update_device);
-    route.delete("/user", account::destroy);
+    route.get("/me", me::show);
+    route.patch("/me", me::update);
+    route.delete("/me", me::destroy);
+    route.put("/me/vocal-profile", vocal_profile::update);
+    route.put("/me/device", device::update);
 
-    route.get("/user/preferences", preferences::index);
-    route.get("/user/preferences/defaults", preferences::defaults);
-    route.patch("/user/preferences", preferences::update);
-    route.patch("/user/preferences/bulk", preferences::bulk_update);
-    route.delete("/user/preferences/reset-all", preferences::reset);
-    route.delete("/user/preferences/{key}", preferences::destroy);
+    route.get("/me/preferences", preferences::show);
+    route.patch("/me/preferences", preferences::update);
+    route.delete("/me/preferences", preferences::destroy_all);
+    route.delete("/me/preferences/{key}", preferences::destroy);
+
+    route.get("/me/subscription", subscription::show);
+    route.post("/me/subscription", subscription::store);
+    route.patch("/me/subscription", subscription::update);
+    route.delete("/me/subscription", subscription::destroy);
+
+    route.get("/me/invoices", invoices::index);
+    route.get("/me/invoices/{subscription_invoice}", invoices::show);
 
     route.get("/notifications", notifications::index);
-    route.post("/notifications/mark-all-read", notifications::read_all);
-    route.delete("/notifications/read", notifications::destroy_read);
-    route.patch("/notifications/{notification}/read", notifications::read);
+    route.put("/notifications/read", read_notifications::update);
+    route.delete("/notifications/read", read_notifications::destroy);
+    route.patch("/notifications/{notification}", notifications::update);
     route.delete("/notifications/{notification}", notifications::destroy);
+
+    route.get("/users", users::index);
 }
 
 fn group_routes(route: &mut Router) {
@@ -78,127 +92,89 @@ fn group_routes(route: &mut Router) {
 
     route.get("/groups/{group}/members", members::index);
     route.post("/groups/{group}/members", members::store);
-    route.patch("/groups/{group}/members/{group_member}", members::update);
-    route.delete("/groups/{group}/members/{group_member}", members::destroy);
+    route.patch("/members/{group_member}", members::update);
+    route.delete("/members/{group_member}", members::destroy);
 }
 
-fn song_routes(route: &mut Router) {
-    route.get("/songs/global", global_songs::index);
-    route.post("/songs/global", global_songs::store);
-    route.get("/songs/global/{global_song}", global_songs::show);
-    route.patch("/songs/global/{global_song}", global_songs::update);
-    route.delete("/songs/global/{global_song}", global_songs::destroy);
-    route.post("/songs/global/{global_song}/sections", global_songs::sections::store);
-    route.post(
-        "/songs/global/{global_song}/sections/reorder",
-        global_songs::sections::reorder,
-    );
-    route.patch(
-        "/songs/global/{global_song}/sections/{global_song_section}",
-        global_songs::sections::update,
-    );
-    route.delete(
-        "/songs/global/{global_song}/sections/{global_song_section}",
-        global_songs::sections::destroy,
-    );
+fn catalog(route: &mut Router) {
+    route.get("/catalog/songs", catalog_songs::index);
+    route.post("/catalog/songs", catalog_songs::store);
+    route.get("/catalog/songs/{global_song}", catalog_songs::show);
+    route.patch("/catalog/songs/{global_song}", catalog_songs::update);
+    route.delete("/catalog/songs/{global_song}", catalog_songs::destroy);
 
+    route.post("/catalog/songs/{global_song}/sections", catalog_sections::store);
+    route.put(
+        "/catalog/songs/{global_song}/sections/order",
+        catalog_section_order::update,
+    );
+    route.patch("/catalog/sections/{global_song_section}", catalog_sections::update);
+    route.delete("/catalog/sections/{global_song_section}", catalog_sections::destroy);
+}
+
+fn repertoire(route: &mut Router) {
     route.get("/groups/{group}/songs", songs::index);
     route.post("/groups/{group}/songs", songs::store);
-    route
-        .post("/groups/{group}/songs/fork/{global_song}", forks::store)
-        .without_scoped_bindings();
-    route.get("/groups/{group}/songs/{group_song}", songs::show);
-    route.patch("/groups/{group}/songs/{group_song}", songs::update);
-    route.delete("/groups/{group}/songs/{group_song}", songs::destroy);
+    route.get("/songs/{group_song}", songs::show);
+    route.patch("/songs/{group_song}", songs::update);
+    route.delete("/songs/{group_song}", songs::destroy);
 
-    route.post("/groups/{group}/songs/{group_song}/sections", song_sections::store);
-    route.post(
-        "/groups/{group}/songs/{group_song}/sections/reorder",
-        song_sections::reorder,
-    );
-    route.patch(
-        "/groups/{group}/songs/{group_song}/sections/{group_song_section}",
-        song_sections::update,
-    );
-    route.delete(
-        "/groups/{group}/songs/{group_song}/sections/{group_song_section}",
-        song_sections::destroy,
-    );
+    route.post("/songs/{group_song}/sections", song_sections::store);
+    route.put("/songs/{group_song}/sections/order", song_section_order::update);
+    route.patch("/sections/{group_song_section}", song_sections::update);
+    route.delete("/sections/{group_song_section}", song_sections::destroy);
 
-    route.get("/groups/{group}/songs/{group_song}/notes", notes::index);
-    route.post("/groups/{group}/songs/{group_song}/notes", notes::store);
-    route.patch("/groups/{group}/songs/{group_song}/notes/{song_note}", notes::update);
-    route.delete("/groups/{group}/songs/{group_song}/notes/{song_note}", notes::destroy);
+    route.get("/songs/{group_song}/notes", notes::index);
+    route.post("/songs/{group_song}/notes", notes::store);
+    route.patch("/notes/{song_note}", notes::update);
+    route.delete("/notes/{song_note}", notes::destroy);
 
-    route.get("/groups/{group}/songs/{group_song}/my-key", keys::show);
-    route.post("/groups/{group}/songs/{group_song}/my-key", keys::store);
-    route.delete("/groups/{group}/songs/{group_song}/my-key", keys::destroy);
+    route.get("/songs/{group_song}/my-key", song_keys::show);
+    route.put("/songs/{group_song}/my-key", song_keys::update);
+    route.delete("/songs/{group_song}/my-key", song_keys::destroy);
 }
 
-fn event_routes(route: &mut Router) {
+fn calendar(route: &mut Router) {
     route.get("/groups/{group}/events", events::index);
     route.post("/groups/{group}/events", events::store);
-    route.post("/groups/{group}/events/recurring", recurring::store);
-    route.get("/groups/{group}/events/{event}", events::show);
-    route.patch("/groups/{group}/events/{event}", events::update);
-    route.delete("/groups/{group}/events/{event}", events::destroy);
+    route.post("/groups/{group}/recurring-events", recurring_events::store);
+    route.get("/events/{event}", events::show);
+    route.patch("/events/{event}", events::update);
+    route.delete("/events/{event}", events::destroy);
 
-    route
-        .prefix("/groups/{group}/events/recurrences/{event_recurrence}/occurrences/{date}")
-        .without_scoped_bindings()
-        .group(|route| {
-            route.post("/", occurrences::store);
-            route.patch("/", occurrences::update);
-        });
-
-    route.post("/groups/{group}/events/{event}/roles", roles::store);
-    route.patch("/groups/{group}/events/{event}/roles/{event_role}", roles::update);
-    route.delete("/groups/{group}/events/{event}/roles/{event_role}", roles::destroy);
-
-    route.get("/groups/{group}/events/{event}/attendees", attendees::index);
-    route.post("/groups/{group}/events/{event}/attendees/respond", attendees::respond);
-    route.post("/groups/{group}/events/{event}/attendees/mark", attendees::mark);
-
-    route.get("/groups/{group}/events/{event}/reminders", reminders::index);
-    route.post("/groups/{group}/events/{event}/reminders", reminders::store);
-    route.delete(
-        "/groups/{group}/events/{event}/reminders/{reminder}",
-        reminders::destroy,
+    route.post("/recurrences/{event_recurrence}/occurrences/{date}", occurrences::store);
+    route.patch(
+        "/recurrences/{event_recurrence}/occurrences/{date}",
+        occurrences::update,
     );
 
-    route.prefix("/groups/{group}/events/{event}/setlists").group(|route| {
-        route.get("/", setlists::index);
-        route.post("/", setlists::store);
-        route.get("/{setlist}", setlists::show);
-        route.patch("/{setlist}", setlists::update);
-        route.delete("/{setlist}", setlists::destroy);
+    route.post("/events/{event}/roles", roles::store);
+    route.patch("/roles/{event_role}", roles::update);
+    route.delete("/roles/{event_role}", roles::destroy);
 
-        route.post("/{setlist}/songs", setlist_songs::store);
-        route.post("/{setlist}/songs/reorder", setlist_songs::reorder);
-        route.patch("/{setlist}/songs/{setlist_song}", setlist_songs::update);
-        route.delete("/{setlist}/songs/{setlist_song}", setlist_songs::destroy);
+    route.get("/events/{event}/attendees", attendees::index);
+    route.put("/events/{event}/attendees", attendees::update);
+    route.get("/events/{event}/attendance", attendance::show);
+    route.put("/events/{event}/attendance", attendance::update);
 
-        route.post(
-            "/{setlist}/songs/{setlist_song}/vocalists",
-            setlist_songs::vocalists::store,
-        );
-        route.patch(
-            "/{setlist}/songs/{setlist_song}/vocalists/{setlist_song_vocalist}",
-            setlist_songs::vocalists::update,
-        );
-        route.delete(
-            "/{setlist}/songs/{setlist_song}/vocalists/{setlist_song_vocalist}",
-            setlist_songs::vocalists::destroy,
-        );
-    });
+    route.get("/events/{event}/reminders", reminders::index);
+    route.post("/events/{event}/reminders", reminders::store);
+    route.delete("/reminders/{reminder}", reminders::destroy);
 }
 
-fn subscription_routes(route: &mut Router) {
-    route.get("/subscription", subscriptions::show);
-    route.post("/subscription", subscriptions::store);
-    route.patch("/subscription/change-plan", subscriptions::change_plan);
-    route.delete("/subscription/cancel", subscriptions::cancel);
+fn setlist_routes(route: &mut Router) {
+    route.get("/events/{event}/setlists", setlists::index);
+    route.post("/events/{event}/setlists", setlists::store);
+    route.get("/setlists/{setlist}", setlists::show);
+    route.patch("/setlists/{setlist}", setlists::update);
+    route.delete("/setlists/{setlist}", setlists::destroy);
 
-    route.get("/invoices", subscriptions::invoices);
-    route.get("/invoices/{subscription_invoice}", subscriptions::invoice);
+    route.post("/setlists/{setlist}/songs", setlist_songs::store);
+    route.put("/setlists/{setlist}/songs/order", setlist_song_order::update);
+    route.patch("/setlist-songs/{setlist_song}", setlist_songs::update);
+    route.delete("/setlist-songs/{setlist_song}", setlist_songs::destroy);
+
+    route.post("/setlist-songs/{setlist_song}/vocalists", vocalists::store);
+    route.patch("/vocalists/{setlist_song_vocalist}", vocalists::update);
+    route.delete("/vocalists/{setlist_song_vocalist}", vocalists::destroy);
 }

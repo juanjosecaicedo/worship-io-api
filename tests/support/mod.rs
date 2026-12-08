@@ -32,3 +32,11 @@ pub async fn join(group: &Group, user: &User, role: GroupRole) -> laravel::Resul
     })
     .await
 }
+
+/// The primary resource's ID in a JSON:API response...
+pub fn id(response: &laravel::testing::TestResponse) -> i64 {
+    response.json()["data"]["id"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .expect("a resource ID")
+}

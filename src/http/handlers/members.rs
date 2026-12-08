@@ -1,10 +1,12 @@
+//! A group's members: listed and added under `/groups/{group}`, edited by their own ID...
+
 use laravel::auth::Authenticated;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::Sometimes;
 
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, GROUP_MEMBERS};
 use crate::models::{Group, GroupMember, GroupPolicy, GroupRole, User};
 
 #[laravel::input]
@@ -28,7 +30,7 @@ pub struct EditMember {
     pub is_active: Sometimes<bool>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>, group: Group) -> laravel::Result<ApiResponse> {
+pub async fn index(Authenticated(user): Authenticated<User>, group: Group) -> ApiResult {
     user.authorize(GroupPolicy::view, &group).await?;
 
     let members = GroupMember::query()
@@ -47,14 +49,15 @@ pub async fn index(Authenticated(user): Authenticated<User>, group: Group) -> la
         .get()
         .await?;
 
-    Ok(json::data(members))
+    json_api::collection(&GROUP_MEMBERS, members)
 }
 
+/// Adds a user to the group, or brings back one who had left...
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     group: Group,
     Valid(input): Valid<NewMember>,
-) -> laravel::Result<Response> {
+) -> ApiResult {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     let existing = GroupMember::query()
@@ -62,21 +65,23 @@ pub async fn store(
         .first()
         .await?;
 
+    let joined_at = input.joined_at.unwrap_or(laravel::time::today());
+
     if let Some(mut member) = existing {
         if member.is_active {
-            return Err(json::abort(409, "groups.member_already_active"));
+            return Err(json_api::abort(409, "groups.member_already_active"));
         }
 
         update!(member {
             role: input.role,
             instrument: input.instrument,
-            joined_at: input.joined_at.unwrap_or(laravel::time::today()),
-            is_active: true,
+            joined_at,
+            is_active: true
         })
         .await?;
         member.load(GroupMember::user).await?;
 
-        return Ok(json::saved("groups.member_reactivated", member).into_response());
+        return Ok(json_api::resource(&GROUP_MEMBERS, member)?.message("groups.member_reactivated"));
     }
 
     let mut member = create!(GroupMember {
@@ -84,20 +89,22 @@ pub async fn store(
         user_id: input.user_id,
         role: input.role,
         instrument: input.instrument,
-        joined_at: input.joined_at.unwrap_or(laravel::time::today()),
+        joined_at,
     })
     .await?;
     member.load(GroupMember::user).await?;
 
-    Ok(json::created("groups.member_added_success", member).into_response())
+    Ok(json_api::resource(&GROUP_MEMBERS, member)?
+        .created()
+        .message("groups.member_added_success"))
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    group: Group,
     mut group_member: GroupMember,
     Valid(input): Valid<EditMember>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
+    let group = group_member.owner().await?;
     user.authorize(GroupPolicy::manage, &group).await?;
 
     let demotes_creator = group_member.user_id == group.created_by
@@ -105,27 +112,25 @@ pub async fn update(
             || input.role.present().is_some_and(|role| *role != GroupRole::Admin));
 
     if demotes_creator {
-        return Err(json::abort(403, "groups.cannot_delete_creator"));
+        return Err(json_api::abort(403, "groups.cannot_delete_creator"));
     }
 
     update!(group_member { ..input }).await?;
     group_member.load(GroupMember::user).await?;
 
-    Ok(json::saved("groups.member_updated_success", group_member))
+    Ok(json_api::resource(&GROUP_MEMBERS, group_member)?.message("groups.member_updated_success"))
 }
 
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    mut group_member: GroupMember,
-) -> laravel::Result<ApiResponse> {
+/// Removes the member, keeping their history...
+pub async fn destroy(Authenticated(user): Authenticated<User>, mut group_member: GroupMember) -> ApiResult {
+    let group = group_member.owner().await?;
     user.authorize(GroupPolicy::manage, &group).await?;
 
     if group_member.user_id == group.created_by {
-        return Err(json::abort(403, "groups.cannot_delete_creator"));
+        return Err(json_api::abort(403, "groups.cannot_delete_creator"));
     }
 
     update!(group_member { is_active: false }).await?;
 
-    Ok(json::message("groups.member_deleted_success"))
+    json_api::message("groups.member_deleted_success")
 }

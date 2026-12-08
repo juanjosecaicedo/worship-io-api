@@ -147,3 +147,9 @@ pub struct GroupMember {
     #[belongs_to]
     pub user: BelongsTo<User>,
 }
+
+impl GroupMember {
+    pub async fn owner(&self) -> laravel::Result<Group> {
+        Group::find_or_fail(self.group_id).await
+    }
+}

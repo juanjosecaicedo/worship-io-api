@@ -1,12 +1,12 @@
+//! Who sings each song of a setlist, in which role and key...
+
 use laravel::auth::Authenticated;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
-use crate::http::json::{self, ApiResponse};
-use crate::models::{
-    Event, Group, GroupPolicy, MusicalKey, Setlist, SetlistSong, SetlistSongVocalist, User, UserSongKey, VocalRole,
-};
+use crate::http::json_api::{self, ApiResult, SETLIST_VOCALISTS};
+use crate::models::{GroupPolicy, MusicalKey, SetlistSong, SetlistSongVocalist, User, UserSongKey, VocalRole};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -36,16 +36,14 @@ fn lead() -> VocalRole {
 /// Assigns a vocalist, defaulting their key to the one they prefer for this song...
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
-    _setlist: Setlist,
     setlist_song: SetlistSong,
     Valid(input): Valid<NewVocalist>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
+    let group = setlist_song.parent().await?.parent().await?.owner().await?;
     user.authorize(GroupPolicy::manage, &group).await?;
 
     if !group.has_member(input.user_id).await? {
-        return Err(json::abort(422, "setlists.user_not_group_member"));
+        return Err(json_api::abort(422, "setlists.user_not_group_member"));
     }
 
     let taken = SetlistSongVocalist::query()
@@ -55,15 +53,16 @@ pub async fn store(
         .await?;
 
     if taken {
-        return Err(json::abort(409, "setlists.vocalist_role_exists"));
+        return Err(json_api::abort(409, "setlists.vocalist_role_exists"));
     }
 
     let key_override = match input.key_override {
         Some(key) => Some(key),
         None => {
             UserSongKey::query()
-                .filter(UserSongKey::user_id.eq(input.user_id))
-                .filter(UserSongKey::group_song_id.eq(setlist_song.group_song_id))
+                .filter(
+                    UserSongKey::user_id.eq(input.user_id) & UserSongKey::group_song_id.eq(setlist_song.group_song_id),
+                )
                 .value(UserSongKey::preferred_key)
                 .await?
         }
@@ -79,40 +78,49 @@ pub async fn store(
     .await?;
     vocalist.load(SetlistSongVocalist::user).await?;
 
-    Ok(json::created("setlists.vocalist_added_success", vocalist))
+    Ok(json_api::resource(&SETLIST_VOCALISTS, vocalist)?
+        .created()
+        .message("setlists.vocalist_added_success"))
 }
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
-    _setlist: Setlist,
-    _setlist_song: SetlistSong,
     mut setlist_song_vocalist: SetlistSongVocalist,
     Valid(input): Valid<EditVocalist>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
+    let group = setlist_song_vocalist
+        .parent()
+        .await?
+        .parent()
+        .await?
+        .parent()
+        .await?
+        .owner()
+        .await?;
     user.authorize(GroupPolicy::manage, &group).await?;
 
     update!(setlist_song_vocalist { ..input }).await?;
     setlist_song_vocalist.load(SetlistSongVocalist::user).await?;
 
-    Ok(json::saved(
-        "setlists.vocalist_assignment_updated",
-        setlist_song_vocalist,
-    ))
+    Ok(json_api::resource(&SETLIST_VOCALISTS, setlist_song_vocalist)?.message("setlists.vocalist_assignment_updated"))
 }
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
-    _setlist: Setlist,
-    _setlist_song: SetlistSong,
     setlist_song_vocalist: SetlistSongVocalist,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
+    let group = setlist_song_vocalist
+        .parent()
+        .await?
+        .parent()
+        .await?
+        .parent()
+        .await?
+        .owner()
+        .await?;
     user.authorize(GroupPolicy::manage, &group).await?;
 
     setlist_song_vocalist.delete().await?;
 
-    Ok(json::message("setlists.vocalist_removed_success"))
+    json_api::message("setlists.vocalist_removed_success")
 }

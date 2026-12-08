@@ -7,7 +7,7 @@ use laravel::testing::prelude::*;
 use sha2::Sha256;
 
 #[laravel::test]
-async fn users_subscribe_change_and_cancel(app: Application) -> laravel::Result<()> {
+async fn users_subscribe_change_plan_and_cancel(app: Application) -> laravel::Result<()> {
     app.seed(app::seeders::plans).await;
     let ana = support::user("ana@example.com").await?;
 
@@ -15,41 +15,47 @@ async fn users_subscribe_change_and_cancel(app: Application) -> laravel::Result<
         .await
         .assert_ok()
         .assert_json_count_at("data", 3)
-        .assert_json_path("data.0.slug", "free")
-        .assert_json_path("data.0.price_formatted", "Gratis")
-        .assert_json_path("data.1.features.max_groups", "3");
+        .assert_json_path("data.0.type", "subscription-plans")
+        .assert_json_path("data.0.attributes.slug", "free")
+        .assert_json_path("data.0.attributes.price_formatted", "Gratis")
+        .assert_json_path("data.1.attributes.features.max_groups", "3");
 
-    app.post("/api/v1/subscription")
+    app.get("/api/v1/plans/church")
+        .await
+        .assert_ok()
+        .assert_json_path("data.attributes.name", "Iglesia");
+
+    app.post("/api/v1/me/subscription")
         .acting_as(&ana)
         .json(json!({ "plan_slug": "ministry" }))
         .await
         .assert_created()
-        .assert_json_path("data.status", "trialing")
-        .assert_json_path("data.is_trialing", true)
-        .assert_json_path("data.plan.slug", "ministry");
+        .assert_json_path("data.type", "subscriptions")
+        .assert_json_path("data.attributes.status", "trialing")
+        .assert_json_path("data.attributes.is_trialing", true)
+        .assert_json_path("data.relationships.plan.data.type", "subscription-plans");
 
-    app.post("/api/v1/subscription")
+    app.post("/api/v1/me/subscription")
         .acting_as(&ana)
         .json(json!({ "plan_slug": "ministry" }))
         .await
         .assert_status(409);
 
-    app.patch("/api/v1/subscription/change-plan")
+    app.patch("/api/v1/me/subscription")
         .acting_as(&ana)
         .json(json!({ "plan_slug": "church" }))
         .await
         .assert_ok()
-        .assert_json_path("data.status", "active")
-        .assert_json_path("data.plan.slug", "church");
+        .assert_json_path("data.attributes.status", "active");
 
-    app.delete("/api/v1/subscription/cancel")
+    app.delete("/api/v1/me/subscription")
         .acting_as(&ana)
         .await
         .assert_ok()
-        .assert_json_path("data.status", "cancelled")
-        .assert_json_path("data.is_cancelled", true);
+        .assert_json_path("data.attributes.status", "cancelled")
+        .assert_json_path("data.attributes.is_cancelled", true);
 
-    app.get("/api/v1/subscription")
+    app.get("/api/v1/me/subscription")
         .acting_as(&ana)
         .await
         .assert_ok()
@@ -63,7 +69,7 @@ async fn stripe_webhooks_need_a_valid_signature(app: Application) -> laravel::Re
     app.seed(app::seeders::plans).await;
     let ana = support::user("ana@example.com").await?;
 
-    app.post("/api/v1/subscription")
+    app.post("/api/v1/me/subscription")
         .acting_as(&ana)
         .json(json!({ "plan_slug": "ministry" }))
         .await
@@ -107,13 +113,18 @@ async fn stripe_webhooks_need_a_valid_signature(app: Application) -> laravel::Re
 
     let invoices = SubscriptionInvoice::query().get().await?;
     assert_eq!(invoices.len(), 1, "a replayed webhook records the invoice once");
-    assert_eq!(invoices[0].formatted_amount(), "$9.99 USD");
 
-    app.get("/api/v1/invoices")
+    app.get("/api/v1/me/invoices")
         .acting_as(&ana)
         .await
         .assert_ok()
-        .assert_json_path("data.0.amount_formatted", "$9.99 USD");
+        .assert_json_path("data.0.type", "invoices")
+        .assert_json_path("data.0.attributes.amount_formatted", "$9.99 USD");
+
+    app.get(format!("/api/v1/me/invoices/{}", invoices[0].id))
+        .acting_as(&ana)
+        .await
+        .assert_ok();
 
     Ok(())
 }

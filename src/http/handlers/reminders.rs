@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::actions::events;
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, REMINDERS};
 use crate::models::{Channel, Event, Group, GroupPolicy, Reminder, User};
 
 #[laravel::input]
@@ -15,11 +15,9 @@ pub struct NewReminder {
     pub channel: Channel,
 }
 
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    event: Event,
-) -> laravel::Result<ApiResponse> {
+/// The event's reminders, with the usual choices in `meta.presets`...
+pub async fn index(Authenticated(user): Authenticated<User>, event: Event) -> ApiResult {
+    let group = event.owner().await?;
     user.authorize(GroupPolicy::view, &group).await?;
 
     let reminders = Reminder::query()
@@ -30,7 +28,7 @@ pub async fn index(
 
     let data: Vec<Value> = reminders
         .iter()
-        .map(|reminder| resource(reminder, &event, &group))
+        .map(|reminder| attributes(reminder, &event, &group))
         .collect();
 
     let presets: Vec<Value> = Reminder::PRESETS
@@ -38,19 +36,19 @@ pub async fn index(
         .map(|(minutes, label)| json!({ "label": label, "minutes": minutes }))
         .collect();
 
-    Ok((StatusCode::OK, Json(json!({ "data": data, "presets": presets }))))
+    Ok(json_api::collection(&REMINDERS, data)?.meta("presets", presets))
 }
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    group: Group,
     event: Event,
     Valid(input): Valid<NewReminder>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
+    let group = event.owner().await?;
     user.authorize(GroupPolicy::manage, &group).await?;
 
     if events::starts_at(&event, &group)?.is_past() {
-        return Err(json::abort(422, "notifications.reminder_event_past"));
+        return Err(json_api::abort(422, "notifications.reminder_event_past"));
     }
 
     let exists = Reminder::query()
@@ -60,7 +58,7 @@ pub async fn store(
         .await?;
 
     if exists {
-        return Err(json::abort(409, "notifications.reminder_exists"));
+        return Err(json_api::abort(409, "notifications.reminder_exists"));
     }
 
     let reminder = create!(Reminder {
@@ -71,30 +69,25 @@ pub async fn store(
     })
     .await?;
 
-    Ok(json::created(
-        "notifications.reminder_created",
-        resource(&reminder, &event, &group),
-    ))
+    Ok(json_api::resource(&REMINDERS, attributes(&reminder, &event, &group))?
+        .created()
+        .message("notifications.reminder_created"))
 }
 
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    group: Group,
-    _event: Event,
-    reminder: Reminder,
-) -> laravel::Result<ApiResponse> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+pub async fn destroy(Authenticated(user): Authenticated<User>, reminder: Reminder) -> ApiResult {
+    user.authorize(GroupPolicy::manage, &reminder.parent().await?.owner().await?)
+        .await?;
 
     if reminder.is_sent {
-        return Err(json::abort(422, "notifications.cannot_delete_sent_reminder"));
+        return Err(json_api::abort(422, "notifications.cannot_delete_sent_reminder"));
     }
 
     reminder.delete().await?;
 
-    Ok(json::message("notifications.reminder_deleted"))
+    json_api::message("notifications.reminder_deleted")
 }
 
-fn resource(reminder: &Reminder, event: &Event, group: &Group) -> Value {
+fn attributes(reminder: &Reminder, event: &Event, group: &Group) -> Value {
     let scheduled_at = events::starts_at(event, group)
         .ok()
         .and_then(|starts| starts.checked_sub(i64::from(reminder.minutes_before).minutes()).ok());

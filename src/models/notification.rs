@@ -100,3 +100,9 @@ impl Reminder {
         }
     }
 }
+
+impl Reminder {
+    pub async fn parent(&self) -> laravel::Result<Event> {
+        Event::find_or_fail(self.event_id).await
+    }
+}

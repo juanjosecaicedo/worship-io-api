@@ -3,9 +3,9 @@ use laravel::prelude::*;
 use laravel::time::civil::{Date, Time};
 use laravel::validation::{Sometimes, invalid};
 
-use super::resource;
+use super::events::attributes;
 use crate::actions::recurrences::{self, Rule, Template};
-use crate::http::json::{self, ApiResponse};
+use crate::http::json_api::{self, ApiResult, EVENTS};
 use crate::lang;
 use crate::models::{EventType, Frequency, Group, GroupPolicy, User};
 
@@ -56,7 +56,7 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     group: Group,
     Valid(input): Valid<NewRecurringEvent>,
-) -> laravel::Result<ApiResponse> {
+) -> ApiResult {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     let start_time = parse_time(&input.start_time)?;
@@ -92,7 +92,9 @@ pub async fn store(
     )
     .await?;
 
-    Ok(json::created("events.recurring_created_success", resource(&event)))
+    Ok(json_api::resource(&EVENTS, attributes(&event))?
+        .created()
+        .message("events.recurring_created_success"))
 }
 
 fn every_period() -> i16 {
