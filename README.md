@@ -143,6 +143,18 @@ Cualquier miembro activo del grupo puede leer y escribir en el chat general y en
 | PUT | `/conversations/{conversation}/read` | `{ message_id }`: hasta dónde leí |
 | PATCH | `/conversations/{conversation}/membership` | `{ muted }` |
 
+#### Tiempo real (Reverb)
+
+`laravel reverb:start` levanta el servidor WebSocket con las variables `REVERB_*` de `.env` y `BROADCAST_CONNECTION=reverb`. La app se conecta con el protocolo de Pusher (`dart_pusher_channels`) y autoriza cada canal en `POST /api/v1/broadcasting/auth` con su token Bearer, enviando `{ socket_id, channel_name }`.
+
+| Canal | Quién entra | Eventos |
+| --- | --- | --- |
+| `private-conversations.{id}` | Miembros activos del grupo | `message.sent` y `message.updated` (`{ message }`, documento JSON:API), `message.reacted` (`{ message_id, reactions }`) |
+| `presence-chat.{id}` | Miembros activos del grupo | Quién está en línea; "escribiendo…" viaja como whisper del cliente (`client-typing`) |
+| `private-users.{id}` | Solo ese usuario | `conversation.updated` (`{ conversation_id }`): refrescar esa fila de la lista y el contador de no leídos |
+
+Quien envía una petición con `X-Socket-ID` no recibe su propio evento; sus otros dispositivos sí, y casan la copia optimista por `client_id`. En los eventos, las reacciones traen `user_ids` en vez de `mine`, para que cada cliente lo calcule.
+
 ## Estructura
 
 ```
