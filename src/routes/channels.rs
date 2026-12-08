@@ -3,13 +3,14 @@ use laravel::broadcast::{Channels, Member};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::models::{Conversation, User};
+use crate::models::{Conversation, GroupPolicy, GroupSong, User};
 
 /// Served at `POST /api/v1/broadcasting/auth` with the app's Bearer token, not the web session.
 pub fn routes(channel: &mut Channels) {
     channel.private("conversations.{conversation}", conversation);
     channel.presence("chat.{conversation}", presence);
     channel.private("users.{user_id}", own_channel);
+    channel.presence("songs.{group_song}", song);
 }
 
 pub fn channels() -> Channels {
@@ -40,4 +41,20 @@ async fn presence(
 
 async fn own_channel(Params(user_id): Params<i64>, Authenticated(user): Authenticated<User>) -> bool {
     user_id == user.id
+}
+
+/// Everyone in the group who has the song open, and whether they may edit it.
+async fn song(group_song: GroupSong, Authenticated(user): Authenticated<User>) -> laravel::Result<Option<Member>> {
+    let group = group_song.owner().await?;
+
+    if !group.has_member(user.id).await? {
+        return Ok(None);
+    }
+
+    let can_edit = user.can(GroupPolicy::manage, &group).await?;
+
+    Ok(Some(Member::new(
+        user.id.to_string(),
+        json!({ "id": user.id.to_string(), "name": user.name, "can_edit": can_edit }),
+    )?))
 }

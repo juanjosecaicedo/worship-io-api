@@ -6,6 +6,7 @@ use laravel::db;
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::events::SongChanged;
 use crate::http::json_api::{self, ARRANGEMENT_ITEMS, ApiResult};
 use crate::models::{GroupPolicy, GroupSong, GroupSongSection, SongArrangementItem, User};
 
@@ -71,10 +72,13 @@ pub async fn update(
     })
     .await?;
 
-    Ok(
-        json_api::collection(&ARRANGEMENT_ITEMS, items_of(&group_song).await?)?
-            .message("group_songs.arrangement_saved"),
-    )
+    let items = items_of(&group_song).await?;
+    SongChanged::new(group_song.id, "arrangement", &user)
+        .data(json_api::collection(&ARRANGEMENT_ITEMS, &items)?.into_value())
+        .publish()
+        .await?;
+
+    Ok(json_api::collection(&ARRANGEMENT_ITEMS, items)?.message("group_songs.arrangement_saved"))
 }
 
 async fn items_of(song: &GroupSong) -> laravel::Result<Vec<SongArrangementItem>> {
