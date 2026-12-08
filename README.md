@@ -165,6 +165,17 @@ Quien envía una petición con `X-Socket-ID` no recibe su propio evento; sus otr
   - La tarea `prune-chat-history` borra cada noche a las 03:30 lo que pase de ese límite.
   - `GET /groups/{group}/conversations` lo informa en `meta.history_months` (`null` = para siempre), para que la app muestre el aviso.
 
+### Edición colaborativa de canciones
+
+Quien abre una canción entra al canal de presencia `presence-songs.{id}`, autorizado para los miembros del grupo. Cada miembro trae `{ id, name, can_edit }`.
+
+- **Cambios guardados:** cada cambio llega a los demás como `song.changed`:
+  - `change` dice qué cambió: `song`, `section`, `section_deleted`, `sections_order` o `arrangement`;
+  - el evento también trae `section_id`, `by: { id, name }` y en `data` el documento JSON:API de lo que cambió;
+  - quien guarda no lo recibe si envía `X-Socket-ID`.
+- **Dónde está cada quien:** lo dicen los clientes con el whisper `client-focus`, `{ section_id, line, editing }`, sin pasar por la API.
+- **Conflictos:** cada sección tiene `revision`. `PATCH /sections/{id}` con `revision` rechaza con `409` un guardado hecho sobre una versión vieja, para que nadie pise sin querer el cambio de otro. Sin `revision`, gana el último que guarda.
+
 ## Estructura
 
 ```

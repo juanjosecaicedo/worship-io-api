@@ -203,6 +203,9 @@ pub struct GroupSongSection {
     pub chords: serde_json::Value,
     #[default]
     pub order: i16,
+    /// Bumped on every save; a save that names an older revision is refused.
+    #[default]
+    pub revision: i32,
     #[serde(skip)]
     pub created_at: Timestamp,
     #[serde(skip)]

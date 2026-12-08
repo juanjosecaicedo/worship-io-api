@@ -147,7 +147,8 @@
         "only_owner_delete_note": "Solo puedes eliminar tus propias notas.",
         "user_key_saved": "Tono preferido guardado correctamente.",
         "user_key_deleted": "Tono preferido eliminado correctamente.",
-        "section_not_found": "La sección no pertenece a esta canción."
+        "section_not_found": "La sección no pertenece a esta canción.",
+        "section_conflict": "Alguien guardó esta sección mientras la editabas. Revisa su versión antes de guardar la tuya."
     },
     "groups": {
         "name_required": "El nombre del grupo es obligatorio.",

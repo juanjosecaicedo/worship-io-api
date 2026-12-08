@@ -4,6 +4,7 @@ use laravel::auth::Authenticated;
 use laravel::model::update;
 use laravel::prelude::*;
 
+use crate::events::SongChanged;
 use crate::http::json_api::{self, ApiResult, GROUP_SONG_SECTIONS};
 use crate::models::{GroupPolicy, GroupSong, GroupSongSection, User};
 
@@ -43,6 +44,11 @@ pub async fn update(
         .order_by(GroupSongSection::order)
         .order_by(GroupSongSection::id)
         .get()
+        .await?;
+
+    SongChanged::new(group_song.id, "sections_order", &user)
+        .data(json_api::collection(&GROUP_SONG_SECTIONS, &sections)?.into_value())
+        .publish()
         .await?;
 
     Ok(json_api::collection(&GROUP_SONG_SECTIONS, sections)?.message("group_songs.section_reordered_success"))
