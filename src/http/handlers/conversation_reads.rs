@@ -4,6 +4,7 @@ use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::events::ConversationUpdated;
 use crate::http::handlers::conversations;
 use crate::http::handlers::messages::mark_read;
 use crate::http::json_api::{self, ApiResult, CONVERSATIONS};
@@ -34,6 +35,14 @@ pub async fn update(
     }
 
     mark_read(&conversation, user.id, input.message_id).await?;
+
+    // The user's other devices clear their unread badge.
+    ConversationUpdated {
+        user_id: user.id,
+        conversation_id: conversation.id.to_string(),
+    }
+    .dispatch()
+    .await?;
 
     json_api::resource(&CONVERSATIONS, conversations::attributes(&conversation, user.id).await?)
 }

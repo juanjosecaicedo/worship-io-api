@@ -309,8 +309,13 @@ impl Document {
     }
 }
 
-impl IntoResponse for Document {
-    fn into_response(self) -> Response {
+impl Document {
+    /// The document as JSON, without its status: what a broadcast carries.
+    pub fn into_value(self) -> Value {
+        self.into_parts().1
+    }
+
+    fn into_parts(self) -> (StatusCode, Value) {
         let mut body = Map::new();
 
         if let Some(data) = self.data {
@@ -329,7 +334,15 @@ impl IntoResponse for Document {
             body.insert("links".to_owned(), Value::Object(self.links));
         }
 
-        (self.status, Json(Value::Object(body)))
+        (self.status, Value::Object(body))
+    }
+}
+
+impl IntoResponse for Document {
+    fn into_response(self) -> Response {
+        let (status, body) = self.into_parts();
+
+        (status, Json(body))
             .into_response()
             .with_header("content-type", MEDIA_TYPE)
     }

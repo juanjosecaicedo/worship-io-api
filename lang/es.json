@@ -147,7 +147,8 @@
         "only_owner_delete_note": "Solo puedes eliminar tus propias notas.",
         "user_key_saved": "Tono preferido guardado correctamente.",
         "user_key_deleted": "Tono preferido eliminado correctamente.",
-        "section_not_found": "La sección no pertenece a esta canción."
+        "section_not_found": "La sección no pertenece a esta canción.",
+        "section_conflict": "Alguien guardó esta sección mientras la editabas. Revisa su versión antes de guardar la tuya."
     },
     "groups": {
         "name_required": "El nombre del grupo es obligatorio.",
@@ -269,6 +270,9 @@
         "body_required": "Escribe un mensaje o adjunta algo.",
         "reply_not_found": "El mensaje que respondes no está en este chat.",
         "attachment_not_found": "Lo que adjuntas no es de este grupo.",
-        "message_not_found": "Ese mensaje no está en este chat."
+        "message_not_found": "Ese mensaje no está en este chat.",
+        "shared_song": "compartió una canción",
+        "shared_setlist": "compartió un setlist",
+        "shared_event": "compartió un evento"
     }
 }

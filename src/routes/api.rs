@@ -167,6 +167,8 @@ fn calendar(route: &mut Router) {
 }
 
 fn chat_routes(route: &mut Router) {
+    route.post("/broadcasting/auth", crate::routes::channels::channels());
+
     route.get("/groups/{group}/conversations", conversations::index);
     route.get("/events/{event}/conversation", conversations::of_event);
     route.get("/conversations/{conversation}", conversations::show);

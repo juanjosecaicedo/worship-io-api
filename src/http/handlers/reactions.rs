@@ -5,9 +5,11 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use crate::http::handlers::messages::respond;
+use crate::events::ReactionChanged;
+use crate::http::handlers::messages::{respond, summarize};
 use crate::http::json_api::ApiResult;
 use crate::models::{GroupPolicy, Message, MessageReaction, User};
+use laravel::broadcast;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -38,6 +40,7 @@ pub async fn store(
     )
     .await?;
 
+    reacted(&message).await?;
     respond(message, user.id).await
 }
 
@@ -55,5 +58,22 @@ pub async fn destroy(
         .delete()
         .await?;
 
+    reacted(&message).await?;
     respond(message, user.id).await
+}
+
+async fn reacted(message: &Message) -> laravel::Result<()> {
+    let reactions = MessageReaction::query()
+        .filter(MessageReaction::message_id.eq(message.id))
+        .order_by(MessageReaction::id)
+        .get()
+        .await?;
+
+    broadcast::event(ReactionChanged {
+        conversation_id: message.conversation_id,
+        message_id: message.id.to_string(),
+        reactions: serde_json::json!(summarize(&reactions, 0)),
+    })
+    .to_others()
+    .await
 }

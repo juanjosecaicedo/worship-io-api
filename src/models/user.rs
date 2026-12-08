@@ -136,7 +136,7 @@ pub struct UserPreference {
 }
 
 impl UserPreference {
-    pub const DEFAULTS: [(&'static str, &'static str); 15] = [
+    pub const DEFAULTS: [(&'static str, &'static str); 16] = [
         ("notifications_push", "true"),
         ("notifications_email", "false"),
         ("notifications_event_created", "true"),
@@ -145,6 +145,7 @@ impl UserPreference {
         ("notifications_role_assigned", "true"),
         ("notifications_member_added", "true"),
         ("notifications_setlist_updated", "true"),
+        ("notifications_chat", "true"),
         ("theme", "system"),
         ("language", "es"),
         ("calendar_sync", "false"),
@@ -188,6 +189,7 @@ impl UserPreference {
                 "role_assigned": value("notifications_role_assigned"),
                 "member_added": value("notifications_member_added"),
                 "setlist_updated": value("notifications_setlist_updated"),
+                "chat": value("notifications_chat"),
             },
             "appearance": {
                 "theme": value("theme"),

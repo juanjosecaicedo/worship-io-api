@@ -8,6 +8,7 @@ use laravel::validation::{Sometimes, invalid};
 use serde_json::{Value, json};
 
 use super::song_sections::{SectionInput, create_section};
+use crate::events::SongChanged;
 use crate::http::json_api::{self, ApiResult, GROUP_SONGS};
 use crate::lang;
 use crate::models::{
@@ -161,6 +162,11 @@ pub async fn update(
 
     changes.await?;
     group_song.load(ordered_sections()).await?;
+
+    SongChanged::new(group_song.id, "song", &user)
+        .data(json_api::resource(&GROUP_SONGS, attributes(&group_song))?.into_value())
+        .publish()
+        .await?;
 
     Ok(json_api::resource(&GROUP_SONGS, attributes(&group_song))?.message("group_songs.updated_success"))
 }

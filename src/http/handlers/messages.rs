@@ -3,12 +3,15 @@
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
+use laravel::broadcast;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::events::{ConversationUpdated, MessageSent, MessageUpdated};
 use crate::http::json_api::{self, ApiResult, MESSAGES};
+use crate::jobs::NotifyChatMessage;
 use crate::lang;
 use crate::models::{
     AttachmentType, Conversation, ConversationMember, Event, GroupPolicy, GroupSong, Message, MessageReaction, Setlist,
@@ -158,6 +161,20 @@ pub async fn store(
 
     let mut messages = vec![message];
     messages[0].load((Message::user, Message::reactions)).await?;
+
+    broadcast::event(MessageSent {
+        conversation_id: conversation.id,
+        message: broadcast_document(&mut messages).await?,
+    })
+    .to_others()
+    .await?;
+    announce(&conversation).await?;
+    NotifyChatMessage {
+        message_id: messages[0].id,
+    }
+    .dispatch()
+    .await?;
+
     let data = present(&mut messages, user.id).await?;
 
     Ok(json_api::resource(&MESSAGES, data.into_iter().next())?.created())
@@ -178,7 +195,7 @@ pub async fn update(
     })
     .await?;
 
-    respond(message, user.id).await
+    changed(message, user.id).await
 }
 
 /// Deletes for everyone: the author, or a group leader.
@@ -198,7 +215,53 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, mut message: Mess
     })
     .await?;
 
-    respond(message, user.id).await
+    changed(message, user.id).await
+}
+
+/// Answers with the edited or deleted message and tells the chat about it.
+async fn changed(mut message: Message, user_id: i64) -> ApiResult {
+    message.load((Message::user, Message::reactions)).await?;
+    let conversation = message.parent().await?;
+    let mut messages = vec![message];
+
+    broadcast::event(MessageUpdated {
+        conversation_id: conversation.id,
+        message: broadcast_document(&mut messages).await?,
+    })
+    .to_others()
+    .await?;
+    announce(&conversation).await?;
+
+    let data = present(&mut messages, user_id).await?;
+    json_api::resource(&MESSAGES, data.into_iter().next())
+}
+
+/// Tells every member of the chat's group to refresh that chat in their list.
+pub async fn announce(conversation: &Conversation) -> laravel::Result<()> {
+    for user_id in conversation.owner().await?.active_member_ids().await? {
+        ConversationUpdated {
+            user_id,
+            conversation_id: conversation.id.to_string(),
+        }
+        .dispatch()
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// The message as everyone sees it: no `is_mine`, reactions with who reacted, and the author's `client_id` so
+/// their other devices can match the optimistic copy.
+async fn broadcast_document(messages: &mut [Message]) -> laravel::Result<Value> {
+    let client_id = messages[0].client_id.clone();
+    let mut item = present(messages, 0).await?.remove(0);
+
+    if let Some(object) = item.as_object_mut() {
+        object.remove("is_mine");
+        object.insert("client_id".to_owned(), json!(client_id));
+    }
+
+    Ok(json_api::resource(&MESSAGES, item)?.into_value())
 }
 
 pub async fn respond(mut message: Message, user_id: i64) -> ApiResult {
@@ -280,23 +343,32 @@ async fn present(messages: &mut [Message], user_id: i64) -> laravel::Result<Vec<
     Ok(data)
 }
 
-/// `[{ emoji, count, mine }]`, in the order each emoji was first used.
-fn summarize(reactions: &[MessageReaction], user_id: i64) -> Vec<Value> {
+/// `[{ emoji, count, mine, user_ids }]`, in the order each emoji was first used.
+pub fn summarize(reactions: &[MessageReaction], user_id: i64) -> Vec<Value> {
     let mut order: Vec<&str> = Vec::new();
-    let mut counts: BTreeMap<&str, (u32, bool)> = BTreeMap::new();
+    let mut people: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
 
     for reaction in reactions {
-        let entry = counts.entry(reaction.emoji.as_str()).or_insert_with(|| {
-            order.push(reaction.emoji.as_str());
-            (0, false)
-        });
-        entry.0 += 1;
-        entry.1 |= reaction.user_id == user_id;
+        people
+            .entry(reaction.emoji.as_str())
+            .or_insert_with(|| {
+                order.push(reaction.emoji.as_str());
+                Vec::new()
+            })
+            .push(reaction.user_id);
     }
 
     order
         .into_iter()
-        .map(|emoji| json!({ "emoji": emoji, "count": counts[emoji].0, "mine": counts[emoji].1 }))
+        .map(|emoji| {
+            let ids = &people[emoji];
+            json!({
+                "emoji": emoji,
+                "count": ids.len(),
+                "mine": ids.contains(&user_id),
+                "user_ids": ids.iter().map(i64::to_string).collect::<Vec<_>>(),
+            })
+        })
         .collect()
 }
 
