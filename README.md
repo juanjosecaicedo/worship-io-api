@@ -35,6 +35,16 @@ To deliver application emails to Mailpit, configure the local mail settings to u
 
 Stop the services with `docker compose down`. Database and Redis data are retained in Docker volumes.
 
+## Local WebSockets
+
+The app is configured to broadcast through Reverb. Start the app, queue worker, and Vite with `npm run dev`, then start Reverb in another terminal:
+
+```sh
+cargo run -- reverb:start
+```
+
+Reverb listens on port `8080`. The local credentials in `.env` must match each other; use unique credentials outside local development. The browser uses Laravel Echo and only receives the public app key, not the secret.
+
 ## Code of Conduct
 
 In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
