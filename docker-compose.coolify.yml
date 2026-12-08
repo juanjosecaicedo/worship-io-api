@@ -1,0 +1,157 @@
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+  args:
+    VITE_REVERB_APP_KEY: ${REVERB_APP_KEY:-}
+    VITE_REVERB_HOST: ${VITE_REVERB_HOST:-}
+    VITE_REVERB_PORT: ${VITE_REVERB_PORT:-443}
+    VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-https}
+
+x-app-env: &app-env
+  APP_NAME: ${APP_NAME:-Worship.io}
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_KEY: ${APP_KEY:?Set APP_KEY in Coolify environment variables}
+  APP_URL: ${APP_URL:-https://api.worship.io}
+  LOG_CHANNEL: stderr
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  SERVER_HOST: 0.0.0.0
+  SERVER_PORT: 8000
+
+  DB_CONNECTION: postgres
+  DATABASE_URL: postgres://${POSTGRES_USER:-worship}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify}@postgres:5432/${POSTGRES_DB:-worship_io}
+
+  REDIS_URL: redis://redis:6379
+  REDIS_DB: "0"
+  REDIS_CACHE_DB: "1"
+
+  SESSION_DRIVER: database
+  CACHE_STORE: database
+  QUEUE_CONNECTION: database
+
+  BROADCAST_CONNECTION: reverb
+  REVERB_APP_ID: ${REVERB_APP_ID:-worship-io}
+  REVERB_APP_KEY: ${REVERB_APP_KEY:?Set REVERB_APP_KEY in Coolify}
+  REVERB_APP_SECRET: ${REVERB_APP_SECRET:?Set REVERB_APP_SECRET in Coolify}
+  REVERB_HOST: ${REVERB_HOST:-reverb}
+  REVERB_PORT: ${REVERB_PORT:-8080}
+  REVERB_SCHEME: ${REVERB_SCHEME:-http}
+  REVERB_SERVER_HOST: 0.0.0.0
+  REVERB_SERVER_PORT: 8080
+
+  FILESYSTEM_DISK: ${FILESYSTEM_DISK:-local}
+  MAIL_MAILER: ${MAIL_MAILER:-log}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-hello@worship.io}
+  MAIL_FROM_NAME: ${APP_NAME:-Worship.io}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+
+  API_TOKEN_DAYS: ${API_TOKEN_DAYS:-90}
+  GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
+  FCM_PROJECT_ID: ${FCM_PROJECT_ID:-worship-io-app}
+  FCM_CLIENT_EMAIL: ${FCM_CLIENT_EMAIL:-}
+  FCM_PRIVATE_KEY: ${FCM_PRIVATE_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  INERTIA_SSR: "false"
+
+services:
+  app:
+    build: *app-build
+    image: worship-io:latest
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+    expose:
+      - "8000"
+    volumes:
+      - app-storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/up"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
+
+  queue:
+    build: *app-build
+    image: worship-io:latest
+    restart: unless-stopped
+    command: ["worship-io", "queue:work", "--queue=notifications,reminders,default", "--concurrency=4"]
+    environment:
+      <<: *app-env
+    volumes:
+      - app-storage:/app/storage
+    depends_on:
+      app:
+        condition: service_healthy
+
+  scheduler:
+    build: *app-build
+    image: worship-io:latest
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        trap 'exit 0' TERM INT
+        while true; do
+          worship-io schedule:run
+          sleep 60 &
+          wait $!
+        done
+    environment:
+      <<: *app-env
+    volumes:
+      - app-storage:/app/storage
+    depends_on:
+      app:
+        condition: service_healthy
+
+  reverb:
+    build: *app-build
+    image: worship-io:latest
+    restart: unless-stopped
+    command: ["worship-io", "reverb:start"]
+    environment:
+      <<: *app-env
+    expose:
+      - "8080"
+    depends_on:
+      app:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-worship_io}
+      POSTGRES_USER: ${POSTGRES_USER:-worship}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-worship} -d ${POSTGRES_DB:-worship_io}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  app-storage:
+  postgres-data:
+  redis-data:

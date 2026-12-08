@@ -31,6 +31,8 @@ pub fn configure() -> ApplicationBuilder {
             json_api::render_errors(errors);
         })
         .with_middleware(|middleware, _| {
+            middleware.trust_proxies(["*"]);
+
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
