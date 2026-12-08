@@ -4,6 +4,7 @@ use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::actions::chat;
 use crate::http::json_api::{self, ApiResult, CONVERSATIONS};
 use crate::models::{Conversation, ConversationKind, ConversationMember, Event, Group, GroupPolicy, Message, User};
 
@@ -34,7 +35,9 @@ pub async fn index(Authenticated(user): Authenticated<User>, group: Group) -> Ap
         data.push(item);
     }
 
-    Ok(json_api::collection(&CONVERSATIONS, data)?.meta("unread_total", unread_total))
+    Ok(json_api::collection(&CONVERSATIONS, data)?
+        .meta("unread_total", unread_total)
+        .meta("history_months", chat::history_months(group.id).await?))
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, mut conversation: Conversation) -> ApiResult {

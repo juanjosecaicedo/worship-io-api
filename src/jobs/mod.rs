@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use laravel::model::update;
 use laravel::queue::{Queueable, job};
 
-use crate::actions::reminders;
-use crate::models::{Reminder, User};
+use crate::actions::{chat, reminders};
+use crate::models::{Message, Reminder, User};
 use crate::services::fcm::{self, Delivery};
 
 #[derive(Queueable)]
@@ -54,5 +54,21 @@ impl SendEventReminder {
         }
 
         reminders::deliver(reminder).await
+    }
+}
+
+/// Fans a new chat message out as pushes, off the request that sent it.
+#[derive(Queueable)]
+pub struct NotifyChatMessage {
+    pub message_id: i64,
+}
+
+#[job(queue = "notifications", tries = 3, backoff = 30.seconds(), timeout = 60.seconds())]
+impl NotifyChatMessage {
+    async fn handle(self) -> laravel::Result<()> {
+        match Message::find(self.message_id).await? {
+            Some(message) => chat::notify(&message).await,
+            None => Ok(()),
+        }
     }
 }

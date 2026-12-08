@@ -268,6 +268,9 @@
         "body_required": "Write a message or attach something.",
         "reply_not_found": "The message you reply to is not in this chat.",
         "attachment_not_found": "The attachment does not belong to this group.",
-        "message_not_found": "That message is not in this chat."
+        "message_not_found": "That message is not in this chat.",
+        "shared_song": "shared a song",
+        "shared_setlist": "shared a setlist",
+        "shared_event": "shared an event"
     }
 }

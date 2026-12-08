@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::events::{ConversationUpdated, MessageSent, MessageUpdated};
 use crate::http::json_api::{self, ApiResult, MESSAGES};
+use crate::jobs::NotifyChatMessage;
 use crate::lang;
 use crate::models::{
     AttachmentType, Conversation, ConversationMember, Event, GroupPolicy, GroupSong, Message, MessageReaction, Setlist,
@@ -168,6 +169,11 @@ pub async fn store(
     .to_others()
     .await?;
     announce(&conversation).await?;
+    NotifyChatMessage {
+        message_id: messages[0].id,
+    }
+    .dispatch()
+    .await?;
 
     let data = present(&mut messages, user.id).await?;
 

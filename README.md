@@ -155,6 +155,16 @@ Cualquier miembro activo del grupo puede leer y escribir en el chat general y en
 
 Quien envía una petición con `X-Socket-ID` no recibe su propio evento; sus otros dispositivos sí, y casan la copia optimista por `client_id`. En los eventos, las reacciones traen `user_ids` en vez de `mine`, para que cada cliente lo calcule.
 
+#### Notificaciones e historial
+
+- **Push por FCM** de cada mensaje nuevo, en la cola `notifications` (`type: chat_message`, con `conversation_id`, `message_id` y `group_id`). La reciben:
+  - en el chat general, todo el grupo;
+  - en el chat de un evento, los convocados y quien ya escribió ahí.
+- **Quién no la recibe:** el autor, quien silenció ese chat (`PATCH /membership`) y quien apagó `notifications_chat` en sus preferencias (`notifications.chat`).
+- **Historial:** se guarda según la característica `chat_history_months` del plan: `12` en Gratis e `unlimited` en los de pago. Un grupo sin plan de pago guarda 12 meses.
+  - La tarea `prune-chat-history` borra cada noche a las 03:30 lo que pase de ese límite.
+  - `GET /groups/{group}/conversations` lo informa en `meta.history_months` (`null` = para siempre), para que la app muestre el aviso.
+
 ## Estructura
 
 ```
