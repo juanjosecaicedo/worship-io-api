@@ -1,58 +1,164 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Worship.io API
 
-## About Laravel
+API para la gestión de grupos de alabanza: repertorio con letras y acordes, eventos (incluidos los recurrentes), setlists con vocalistas y tonos, asistencia, recordatorios, notificaciones push y suscripciones.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+Construida con [Laravel for Rust](https://laravel.com/rust/docs) 0.2 sobre PostgreSQL. Es la reescritura de la versión en Laravel PHP (rama `master`).
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
-
-## Local development services
-
-Start PostgreSQL, Redis, Mailpit, and Selenium with Docker Compose:
+## Puesta en marcha
 
 ```sh
-docker compose up -d
+docker compose up -d                 # PostgreSQL, Redis, Mailpit
+cp .env.example .env
+cargo run -- key:generate
+cargo run -- migrate:fresh --seed    # crea el esquema, los planes y un usuario de prueba
+cargo run -- serve                   # http://localhost:8000/api/v1
 ```
 
-This starts the supporting services; run the application on the host as usual. PostgreSQL and Redis are available on `127.0.0.1:5432` and `127.0.0.1:6379`, matching the local `.env` defaults. Mailpit's SMTP server is at `127.0.0.1:1025` and its inbox at [http://127.0.0.1:8025](http://127.0.0.1:8025). Selenium WebDriver is at `http://127.0.0.1:4444`.
-
-To deliver application emails to Mailpit, configure the local mail settings to use SMTP at `127.0.0.1:1025`; the current `MAIL_MAILER=log` setting writes messages to the log instead.
-
-Stop the services with `docker compose down`. Database and Redis data are retained in Docker volumes.
-
-## Local WebSockets
-
-The app is configured to broadcast through Reverb. Start the app, queue worker, and Vite with `npm run dev`, then start Reverb in another terminal:
+En otra terminal, corre el worker de colas y el scheduler (los recordatorios se revisan cada minuto):
 
 ```sh
-cargo run -- reverb:start
+cargo run -- queue:work --queue=default,notifications,reminders
+cargo run -- schedule:work
 ```
 
-Reverb listens on port `8080`. The local credentials in `.env` must match each other; use unique credentials outside local development. The browser uses Laravel Echo and only receives the public app key, not the secret.
+Pruebas: `cargo test` (necesita PostgreSQL; cada test usa su propia copia de la base).
 
-## Code of Conduct
+## Configuración
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+| Variable | Para qué |
+| --- | --- |
+| `API_TOKEN_DAYS` | Días de vigencia de un token de dispositivo (90 por defecto) |
+| `GOOGLE_CLIENT_IDS` | IDs de cliente OAuth de Google (Android, iOS, web) separados por coma, para `POST /auth/google` |
+| `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, `FCM_PRIVATE_KEY` | Cuenta de servicio de Firebase para push (API HTTP v1). Sin ellas, los push se omiten |
+| `STRIPE_WEBHOOK_SECRET` | Secreto de firma del webhook de Stripe (`whsec_...`) |
 
-## Security Vulnerabilities
+## Convenciones de la API
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+- Todas las rutas van bajo `/api/v1`. Las protegidas usan `Authorization: Bearer {token}`.
+- Formato [JSON:API](https://jsonapi.org) (`Content-Type: application/vnd.api+json`):
+  - cada recurso es `{ type, id, attributes, relationships }`, con `id` como string;
+  - los recursos relacionados aparecen una sola vez en `included`;
+  - los mensajes van en `meta.message` y el token de sesión en `meta.token`;
+  - las listas paginadas traen `meta.page: { current, last, per_page, total }` y `links: { first, prev, next, last }`.
+- Errores: `{ errors: [{ status, title, detail, source: { pointer: "/data/attributes/campo" } }] }`. Validación responde `422`.
+- Los cuerpos de las peticiones son JSON plano (`{ "title": "..." }`), no documentos JSON:API.
+- Reordenar: `PUT .../order` con `{ "order": [{ "id": 1, "position": 0 }] }`.
+- Rutas poco profundas: un recurso con id propio se edita en su ruta corta (`/songs/{id}`, `/roles/{id}`), no anidado bajo el grupo.
+- Idioma de los mensajes según `Accept-Language` (`es` por defecto, o `en`).
+- Fechas: los eventos usan hora local del grupo sin zona (`2026-12-13T09:00:00`), interpretada en `groups.timezone`. Las marcas de auditoría (`created_at`, `read_at`, ...) van en UTC (RFC 3339).
+- Un recurso de otro grupo responde `404`, no `403`, para no revelar que existe.
 
-## License
+## Rutas
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+### Públicas
+
+| Método | Ruta | |
+| --- | --- | --- |
+| POST | `/auth/register` | Registro; token en `meta.token` |
+| POST | `/auth/login` | Login por correo; un token por `device_name` |
+| POST | `/auth/google` | Login con `id_token` de Google |
+| POST | `/auth/password-resets` | Envía un código de 6 dígitos por correo |
+| POST | `/auth/password-resets/verification` | Verifica el código (máximo 5 intentos, 60 minutos) |
+| PUT | `/auth/password-resets` | Cambia la contraseña y cierra todas las sesiones |
+| GET | `/plans`, `/plans/{slug}` | Planes de suscripción |
+| POST | `/webhooks/stripe`, `/webhooks/mercadopago`, `/webhooks/paypal` | Webhooks de pago |
+
+### Cuenta
+
+| Método | Ruta | |
+| --- | --- | --- |
+| DELETE | `/auth/session` | Revoca el token actual |
+| GET, PATCH, DELETE | `/me` | Perfil (con `meta.groups` y `meta.preferences`); `DELETE` desactiva la cuenta |
+| PUT | `/me/vocal-profile` | Tipo de voz, tono cómodo, rango |
+| PUT | `/me/device` | Registra (o borra) el `fcm_token` |
+| GET, PATCH, DELETE | `/me/preferences` | Un solo recurso; `PATCH` con `{ preferences: { clave: valor } }`; `DELETE` restablece todo |
+| DELETE | `/me/preferences/{key}` | Restablece una |
+| GET, POST, PATCH, DELETE | `/me/subscription` | Suscribirse, cambiar de plan, cancelar (sigue activa hasta fin de período) |
+| GET | `/me/invoices`, `/me/invoices/{invoice}` | |
+| GET | `/notifications?unread=1` | Bandeja, con `meta.unread_count` |
+| PATCH, DELETE | `/notifications/{id}` | `PATCH` con `{ read: true }` |
+| PUT, DELETE | `/notifications/read` | Marca todas como leídas / borra las leídas |
+| GET | `/users?q=` | Busca usuarios para agregarlos a un grupo |
+
+### Grupos y repertorio
+
+| Método | Ruta | |
+| --- | --- | --- |
+| GET, POST | `/groups` | Mis grupos / crear (el creador queda como admin) |
+| GET, PATCH, DELETE | `/groups/{group}` | |
+| GET, POST | `/groups/{group}/members` | |
+| PATCH, DELETE | `/members/{member}` | |
+| GET, POST | `/catalog/songs` | Catálogo global (`search`, `key`, `genre`, `tag`, `per_page`) |
+| GET, PATCH, DELETE | `/catalog/songs/{song}` | Solo el creador edita |
+| POST | `/catalog/songs/{song}/sections` | |
+| PUT | `/catalog/songs/{song}/sections/order` | |
+| PATCH, DELETE | `/catalog/sections/{section}` | |
+| GET, POST | `/groups/{group}/songs` | Repertorio; `POST` con `global_song_id` copia una canción del catálogo |
+| GET, PATCH, DELETE | `/songs/{song}` | Incluye `is_forked` y `my_key` |
+| POST | `/songs/{song}/sections` | |
+| PUT | `/songs/{song}/sections/order` | |
+| GET, PUT | `/songs/{song}/arrangement` | Estructura: `{ items: [{ section_id, repeat }] }`; una sección puede repetirse en varios puntos |
+| PATCH, DELETE | `/sections/{section}` | |
+| GET, POST | `/songs/{song}/notes` | Notas personales |
+| PATCH, DELETE | `/notes/{note}` | |
+| GET, PUT, DELETE | `/songs/{song}/my-key` | Tono preferido del vocalista |
+
+### Eventos
+
+| Método | Ruta | |
+| --- | --- | --- |
+| GET | `/groups/{group}/events` | `from`, `to`, `month`, `year`, `upcoming`, `past`, `type`, `status`; expande recurrencias (`meta.range`) |
+| POST | `/groups/{group}/events` | Convoca a todos los miembros activos |
+| POST | `/groups/{group}/recurring-events` | Diario, semanal o mensual, con intervalo, fin o límite |
+| GET, PATCH, DELETE | `/events/{event}` | `DELETE` cancela, no borra |
+| POST, PATCH | `/recurrences/{recurrence}/occurrences/{date}` | Materializa o edita (`scope`: `this`, `this_and_following`, `all`) |
+| POST | `/events/{event}/roles` | |
+| PATCH, DELETE | `/roles/{role}` | |
+| GET, PUT | `/events/{event}/attendees` | Lista con `meta.counts`; `PUT` el líder registra asistencia |
+| GET, PUT | `/events/{event}/attendance` | Mi respuesta (`confirmed` o `declined`) |
+| GET, POST | `/events/{event}/reminders` | Con `meta.presets` |
+| DELETE | `/reminders/{reminder}` | |
+| GET, POST | `/events/{event}/setlists` | |
+| GET, PATCH, DELETE | `/setlists/{setlist}` | Incluye `total_duration` |
+| POST | `/setlists/{setlist}/songs` | |
+| PUT | `/setlists/{setlist}/songs/order` | |
+| PATCH, DELETE | `/setlist-songs/{id}` | Incluye `effective_key` |
+| POST | `/setlist-songs/{id}/vocalists` | Toma el tono preferido del vocalista si no se indica |
+| PATCH, DELETE | `/vocalists/{vocalist}` | |
+
+### Chat
+
+Cualquier miembro activo del grupo puede leer y escribir en el chat general y en los de sus eventos.
+
+| Método | Ruta | |
+| --- | --- | --- |
+| GET | `/groups/{group}/conversations` | General primero, luego los eventos; `unread_count`, `last_message`, `is_muted` y `meta.unread_total` |
+| GET | `/events/{event}/conversation` | El chat del evento; se crea la primera vez que se abre |
+| GET | `/conversations/{conversation}` | |
+| GET | `/conversations/{conversation}/messages` | 30 más recientes; `?before={id}` para el historial, `?after={id}` al reconectar; `meta.has_more` |
+| POST | `/conversations/{conversation}/messages` | `{ body?, reply_to_id?, attachment?: { type: song\|setlist\|event, id }, client_id? }`; un mismo `client_id` no duplica; 30 por minuto |
+| PATCH, DELETE | `/messages/{message}` | El autor edita; el autor o un líder borra para todos |
+| POST | `/messages/{message}/reactions` | `{ emoji }` |
+| DELETE | `/messages/{message}/reactions/{emoji}` | |
+| PUT | `/conversations/{conversation}/read` | `{ message_id }`: hasta dónde leí |
+| PATCH | `/conversations/{conversation}/membership` | `{ muted }` |
+
+## Estructura
+
+```
+src/
+  models/        modelos por dominio, con sus enums y la política de grupos
+  http/
+    guards.rs    tokens de la app móvil (hash SHA-256, uno por dispositivo)
+    handlers/    un módulo plano por recurso o sub-recurso
+    json_api.rs  documentos y errores JSON:API
+  actions/       eventos, recurrencias, recordatorios, notificaciones, suscripciones
+  jobs/          push por FCM y envío de recordatorios
+  listeners/     notificaciones que siguen a cambios de modelos
+  services/      Google Sign-In y FCM
+  lang.rs        mensajes en español e inglés (lang/*.json)
+database/
+  migrations/    un esquema por dominio
+  seeders/       planes y usuario de prueba
+tests/           pruebas de integración por dominio
+```

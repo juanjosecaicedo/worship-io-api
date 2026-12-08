@@ -23,6 +23,8 @@ pub fn configure() -> ApplicationBuilder {
             ("SEARCH_ENGINE", "database"),
             ("SESSION_DRIVER", "memory"),
             ("SMS_SENDER", "log"),
+            ("STRIPE_WEBHOOK_SECRET", "whsec_test"),
+            ("GOOGLE_CLIENT_IDS", "test-client.apps.googleusercontent.com"),
             ("WORKFLOW_STORE", "memory"),
         ])
         .refresh_database()
