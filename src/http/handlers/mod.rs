@@ -1,1 +1,11 @@
+pub mod account;
+pub mod auth;
+pub mod global_songs;
+pub mod groups;
+pub mod notifications;
+pub mod password_resets;
+pub mod preferences;
+pub mod subscriptions;
+pub mod users;
+pub mod webhooks;
 pub mod welcome;
