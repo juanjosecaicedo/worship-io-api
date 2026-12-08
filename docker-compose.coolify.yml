@@ -88,6 +88,8 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    healthcheck:
+      disable: true
 
   scheduler:
     build: *app-build
@@ -110,6 +112,8 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    healthcheck:
+      disable: true
 
   reverb:
     build: *app-build
@@ -123,6 +127,12 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
   postgres:
     image: postgres:17-alpine

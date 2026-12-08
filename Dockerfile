@@ -73,7 +73,4 @@ ENV APP_ENV=production \
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/up || exit 1
-
 CMD ["sh", "-c", "worship-io migrate --force && exec worship-io"]
