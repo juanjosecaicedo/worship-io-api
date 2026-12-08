@@ -264,5 +264,11 @@
         "all_preferences_reset": "Todas las preferencias han sido restablecidas.",
         "invalid_preference_key": "Clave de preferencia no válida.",
         "device_updated": "Dispositivo actualizado correctamente."
+    },
+    "chat": {
+        "body_required": "Escribe un mensaje o adjunta algo.",
+        "reply_not_found": "El mensaje que respondes no está en este chat.",
+        "attachment_not_found": "Lo que adjuntas no es de este grupo.",
+        "message_not_found": "Ese mensaje no está en este chat."
     }
 }

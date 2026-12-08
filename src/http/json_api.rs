@@ -123,6 +123,14 @@ pub static SETLIST_VOCALISTS: Kind = Kind {
     name: "setlist-vocalists",
     relations: &[("user", "user", &USERS)],
 };
+pub static CONVERSATIONS: Kind = Kind {
+    name: "conversations",
+    relations: &[("event", "event", &EVENTS)],
+};
+pub static MESSAGES: Kind = Kind {
+    name: "messages",
+    relations: &[("user", "user", &USERS)],
+};
 pub static NOTIFICATIONS: Kind = Kind {
     name: "notifications",
     relations: &[],

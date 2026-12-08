@@ -263,5 +263,11 @@
         "all_preferences_reset": "All preferences reset to default values.",
         "invalid_preference_key": "Invalid preference key.",
         "device_updated": "Device updated successfully."
+    },
+    "chat": {
+        "body_required": "Write a message or attach something.",
+        "reply_not_found": "The message you reply to is not in this chat.",
+        "attachment_not_found": "The attachment does not belong to this group.",
+        "message_not_found": "That message is not in this chat."
     }
 }

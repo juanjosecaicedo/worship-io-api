@@ -1,3 +1,4 @@
+mod chat;
 mod event;
 mod group;
 mod notification;
@@ -6,6 +7,7 @@ mod song;
 mod subscription;
 mod user;
 
+pub use chat::{AttachmentType, Conversation, ConversationKind, ConversationMember, Message, MessageReaction};
 pub use event::{
     AttendanceStatus, Event, EventAttendee, EventRecurrence, EventRecurrenceException, EventRole, EventRoleKind,
     EventStatus, EventType, ExceptionType, Frequency,
