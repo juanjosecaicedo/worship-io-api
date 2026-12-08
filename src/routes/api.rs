@@ -7,11 +7,12 @@ use laravel::prelude::*;
 
 use crate::http::guards::ApiTokens;
 use crate::http::handlers::{
-    attendance, attendees, catalog_section_order, catalog_sections, catalog_songs, device, events, google_sessions,
-    groups, invoices, me, members, notes, notifications, occurrences, password_reset_verifications, password_resets,
-    plans, preferences, read_notifications, recurring_events, registrations, reminders, roles, sessions,
-    setlist_song_order, setlist_songs, setlists, song_arrangement, song_keys, song_section_order, song_sections, songs,
-    subscription, users, vocal_profile, vocalists, webhooks,
+    attendance, attendees, catalog_section_order, catalog_sections, catalog_songs, conversation_membership,
+    conversation_reads, conversations, device, events, google_sessions, groups, invoices, me, members, messages, notes,
+    notifications, occurrences, password_reset_verifications, password_resets, plans, preferences, reactions,
+    read_notifications, recurring_events, registrations, reminders, roles, sessions, setlist_song_order, setlist_songs,
+    setlists, song_arrangement, song_keys, song_section_order, song_sections, songs, subscription, users,
+    vocal_profile, vocalists, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -47,6 +48,7 @@ pub fn routes(route: &mut Router) {
             repertoire(route);
             calendar(route);
             setlist_routes(route);
+            chat_routes(route);
         });
 
     route.fallback(async || laravel::abort(404));
@@ -162,6 +164,29 @@ fn calendar(route: &mut Router) {
     route.get("/events/{event}/reminders", reminders::index);
     route.post("/events/{event}/reminders", reminders::store);
     route.delete("/reminders/{reminder}", reminders::destroy);
+}
+
+fn chat_routes(route: &mut Router) {
+    route.get("/groups/{group}/conversations", conversations::index);
+    route.get("/events/{event}/conversation", conversations::of_event);
+    route.get("/conversations/{conversation}", conversations::show);
+    route.put("/conversations/{conversation}/read", conversation_reads::update);
+    route.patch(
+        "/conversations/{conversation}/membership",
+        conversation_membership::update,
+    );
+
+    route.get("/conversations/{conversation}/messages", messages::index);
+    route
+        .middleware(Throttle::per_minute(30).bucket("chat-messages"))
+        .group(|route| {
+            route.post("/conversations/{conversation}/messages", messages::store);
+        });
+    route.patch("/messages/{message}", messages::update);
+    route.delete("/messages/{message}", messages::destroy);
+
+    route.post("/messages/{message}/reactions", reactions::store);
+    route.delete("/messages/{message}/reactions/{emoji}", reactions::destroy);
 }
 
 fn setlist_routes(route: &mut Router) {

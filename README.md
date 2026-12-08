@@ -126,6 +126,23 @@ Pruebas: `cargo test` (necesita PostgreSQL; cada test usa su propia copia de la 
 | POST | `/setlist-songs/{id}/vocalists` | Toma el tono preferido del vocalista si no se indica |
 | PATCH, DELETE | `/vocalists/{vocalist}` | |
 
+### Chat
+
+Cualquier miembro activo del grupo puede leer y escribir en el chat general y en los de sus eventos.
+
+| Método | Ruta | |
+| --- | --- | --- |
+| GET | `/groups/{group}/conversations` | General primero, luego los eventos; `unread_count`, `last_message`, `is_muted` y `meta.unread_total` |
+| GET | `/events/{event}/conversation` | El chat del evento; se crea la primera vez que se abre |
+| GET | `/conversations/{conversation}` | |
+| GET | `/conversations/{conversation}/messages` | 30 más recientes; `?before={id}` para el historial, `?after={id}` al reconectar; `meta.has_more` |
+| POST | `/conversations/{conversation}/messages` | `{ body?, reply_to_id?, attachment?: { type: song\|setlist\|event, id }, client_id? }`; un mismo `client_id` no duplica; 30 por minuto |
+| PATCH, DELETE | `/messages/{message}` | El autor edita; el autor o un líder borra para todos |
+| POST | `/messages/{message}/reactions` | `{ emoji }` |
+| DELETE | `/messages/{message}/reactions/{emoji}` | |
+| PUT | `/conversations/{conversation}/read` | `{ message_id }`: hasta dónde leí |
+| PATCH | `/conversations/{conversation}/membership` | `{ muted }` |
+
 ## Estructura
 
 ```
