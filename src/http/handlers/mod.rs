@@ -26,6 +26,7 @@ pub mod sessions;
 pub mod setlist_song_order;
 pub mod setlist_songs;
 pub mod setlists;
+pub mod song_arrangement;
 pub mod song_keys;
 pub mod song_section_order;
 pub mod song_sections;

@@ -97,6 +97,7 @@ Pruebas: `cargo test` (necesita PostgreSQL; cada test usa su propia copia de la 
 | GET, PATCH, DELETE | `/songs/{song}` | Incluye `is_forked` y `my_key` |
 | POST | `/songs/{song}/sections` | |
 | PUT | `/songs/{song}/sections/order` | |
+| GET, PUT | `/songs/{song}/arrangement` | Estructura: `{ items: [{ section_id, repeat }] }`; una sección puede repetirse en varios puntos |
 | PATCH, DELETE | `/sections/{section}` | |
 | GET, POST | `/songs/{song}/notes` | Notas personales |
 | PATCH, DELETE | `/notes/{note}` | |

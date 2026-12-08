@@ -113,6 +113,8 @@
         "section_order_required": "El orden de cada sección es obligatorio."
     },
     "group_songs": {
+        "arrangement_saved": "Estructura de la canción guardada.",
+        "arrangement_section_invalid": "Cada paso de la estructura debe usar una sección de esta canción.",
         "title_required": "El título de la canción es obligatorio.",
         "title_max": "El título no debe exceder los 200 caracteres.",
         "author_max": "El nombre del autor no debe exceder los 150 caracteres.",

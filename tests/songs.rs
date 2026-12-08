@@ -211,3 +211,82 @@ async fn sections_are_reordered_as_a_whole(app: Application) -> laravel::Result<
 
     Ok(())
 }
+
+#[laravel::test]
+async fn arrangements_reuse_sections_with_repeats(app: Application) -> laravel::Result<()> {
+    let ana = support::user("ana@example.com").await?;
+    let luis = support::user("luis@example.com").await?;
+    let group = support::group_of(&ana).await?;
+    support::join(&group, &luis, GroupRole::Vocalist).await?;
+
+    let song = app
+        .post(format!("/api/v1/groups/{}/songs", group.id))
+        .acting_as(&ana)
+        .json(song_payload())
+        .await;
+    let song_id = support::id(&song);
+    let sections = song.json()["data"]["relationships"]["sections"]["data"].clone();
+    let verse: i64 = sections[0]["id"].as_str().unwrap().parse()?;
+    let chorus: i64 = sections[1]["id"].as_str().unwrap().parse()?;
+
+    let arrangement = format!("/api/v1/songs/{song_id}/arrangement");
+    let steps = json!({ "items": [
+        { "section_id": verse },
+        { "section_id": chorus, "repeat": 2 },
+        { "section_id": verse },
+        { "section_id": chorus, "repeat": 3 },
+    ] });
+
+    app.put(&arrangement)
+        .acting_as(&luis)
+        .json(steps.clone())
+        .await
+        .assert_forbidden();
+
+    app.put(&arrangement)
+        .acting_as(&ana)
+        .json(steps)
+        .await
+        .assert_ok()
+        .assert_json_count_at("data", 4)
+        .assert_json_path("data.0.type", "arrangement-items")
+        .assert_json_path("data.1.attributes.repeat", 2)
+        .assert_json_path("data.3.attributes.position", 3)
+        .assert_json_path("data.3.relationships.section.data.id", chorus.to_string());
+
+    let shown = app.get(format!("/api/v1/songs/{song_id}")).acting_as(&luis).await;
+    shown
+        .assert_ok()
+        .assert_json_count_at("data.relationships.arrangement.data", 4);
+    assert_eq!(
+        included_of(&shown, "group-song-sections").len(),
+        2,
+        "each section is included once"
+    );
+
+    let other = app
+        .post(format!("/api/v1/groups/{}/songs", group.id))
+        .acting_as(&ana)
+        .json(json!({ "title": "Otra", "sections": [{ "type": "verse", "label": "Verso", "order": 0 }] }))
+        .await;
+    let foreign: i64 = other.json()["data"]["relationships"]["sections"]["data"][0]["id"]
+        .as_str()
+        .unwrap()
+        .parse()?;
+
+    app.put(&arrangement)
+        .acting_as(&ana)
+        .json(json!({ "items": [{ "section_id": foreign }] }))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("errors.0.source.pointer", "/data/attributes/items");
+
+    app.put(&arrangement)
+        .acting_as(&ana)
+        .json(json!({ "items": [] }))
+        .await
+        .assert_ok()
+        .assert_json_count_at("data", 0);
+
+    Ok(())
+}

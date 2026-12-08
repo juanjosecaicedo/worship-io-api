@@ -14,8 +14,8 @@ pub use group::{Group, GroupFactory, GroupMember, GroupPolicy, GroupRole};
 pub use notification::{Channel, Notification, Reminder};
 pub use setlist::{Setlist, SetlistSong, SetlistSongVocalist, VocalRole};
 pub use song::{
-    GlobalSong, GlobalSongSection, GroupSong, GroupSongSection, MusicalKey, SectionType, SongNote, TimeSignature,
-    UserSongKey,
+    GlobalSong, GlobalSongSection, GroupSong, GroupSongSection, MusicalKey, SectionType, SongArrangementItem, SongNote,
+    TimeSignature, UserSongKey,
 };
 pub use subscription::{
     InvoiceStatus, PaymentGateway, PlanFeature, Subscription, SubscriptionGroup, SubscriptionInvoice, SubscriptionPlan,

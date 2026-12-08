@@ -62,12 +62,17 @@ pub static GROUP_SONGS: Kind = Kind {
         ("creator", "creator", &USERS),
         ("global_song", "global_song", &GLOBAL_SONGS),
         ("sections", "sections", &GROUP_SONG_SECTIONS),
+        ("arrangement", "arrangement", &ARRANGEMENT_ITEMS),
         ("my_key", "my_key", &SONG_KEYS),
     ],
 };
 pub static GROUP_SONG_SECTIONS: Kind = Kind {
     name: "group-song-sections",
     relations: &[("notes", "notes", &SONG_NOTES)],
+};
+pub static ARRANGEMENT_ITEMS: Kind = Kind {
+    name: "arrangement-items",
+    relations: &[("section", "section", &GROUP_SONG_SECTIONS)],
 };
 pub static SONG_NOTES: Kind = Kind {
     name: "song-notes",

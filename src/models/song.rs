@@ -173,6 +173,8 @@ pub struct GroupSong {
     #[has_many]
     pub sections: HasMany<GroupSongSection>,
     #[has_many]
+    pub arrangement: HasMany<SongArrangementItem>,
+    #[has_many]
     pub user_song_keys: HasMany<UserSongKey>,
 }
 
@@ -210,6 +212,27 @@ pub struct GroupSongSection {
     pub group_song: BelongsTo<GroupSong>,
     #[has_many(foreign_key = "section_id")]
     pub notes: HasMany<SongNote>,
+}
+
+/// One step of a song's arrangement: which section plays, in what place, how many times.
+/// A section is written once and can appear in the arrangement several times.
+#[model]
+pub struct SongArrangementItem {
+    pub id: i64,
+    #[serde(skip)]
+    pub group_song_id: i64,
+    pub section_id: i64,
+    pub position: i16,
+    pub repeat: i16,
+    #[serde(skip)]
+    pub created_at: Timestamp,
+    #[serde(skip)]
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub group_song: BelongsTo<GroupSong>,
+    #[belongs_to(foreign_key = "section_id")]
+    pub section: BelongsTo<GroupSongSection>,
 }
 
 #[model]

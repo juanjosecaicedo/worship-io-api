@@ -113,6 +113,8 @@
         "section_updated_success": "Section updated successfully."
     },
     "group_songs": {
+        "arrangement_saved": "Song structure saved.",
+        "arrangement_section_invalid": "Each step of the structure must use a section of this song.",
         "title_required": "The song title is required.",
         "title_max": "The title may not be greater than 200 characters.",
         "author_max": "The author name may not be greater than 150 characters.",

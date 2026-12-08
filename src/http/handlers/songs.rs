@@ -11,8 +11,8 @@ use super::song_sections::{SectionInput, create_section};
 use crate::http::json_api::{self, ApiResult, GROUP_SONGS};
 use crate::lang;
 use crate::models::{
-    GlobalSong, GlobalSongSection, Group, GroupPolicy, GroupSong, GroupSongSection, MusicalKey, SongNote,
-    TimeSignature, User, UserSongKey,
+    GlobalSong, GlobalSongSection, Group, GroupPolicy, GroupSong, GroupSongSection, MusicalKey, SongArrangementItem,
+    SongNote, TimeSignature, User, UserSongKey,
 };
 
 #[laravel::input]
@@ -132,6 +132,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, mut group_song: Grou
                         .order_by(GroupSongSection::id)
                 })
                 .with(GroupSongSection::notes.query(move |notes| notes.filter(SongNote::user_id.eq(user_id)))),
+            GroupSong::arrangement.query(|items| items.order_by(SongArrangementItem::position)),
             GroupSong::global_song,
             GroupSong::creator,
             GroupSong::user_song_keys.query(move |keys| keys.filter(UserSongKey::user_id.eq(user_id))),

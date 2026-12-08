@@ -10,8 +10,8 @@ use crate::http::handlers::{
     attendance, attendees, catalog_section_order, catalog_sections, catalog_songs, device, events, google_sessions,
     groups, invoices, me, members, notes, notifications, occurrences, password_reset_verifications, password_resets,
     plans, preferences, read_notifications, recurring_events, registrations, reminders, roles, sessions,
-    setlist_song_order, setlist_songs, setlists, song_keys, song_section_order, song_sections, songs, subscription,
-    users, vocal_profile, vocalists, webhooks,
+    setlist_song_order, setlist_songs, setlists, song_arrangement, song_keys, song_section_order, song_sections, songs,
+    subscription, users, vocal_profile, vocalists, webhooks,
 };
 
 pub fn routes(route: &mut Router) {
@@ -121,6 +121,8 @@ fn repertoire(route: &mut Router) {
 
     route.post("/songs/{group_song}/sections", song_sections::store);
     route.put("/songs/{group_song}/sections/order", song_section_order::update);
+    route.get("/songs/{group_song}/arrangement", song_arrangement::show);
+    route.put("/songs/{group_song}/arrangement", song_arrangement::update);
     route.patch("/sections/{group_song_section}", song_sections::update);
     route.delete("/sections/{group_song_section}", song_sections::destroy);
 
