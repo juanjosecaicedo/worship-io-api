@@ -18,6 +18,7 @@ pub enum PlanFeature {
     PrioritySupport,
     CustomBranding,
     Analytics,
+    ChatHistoryMonths,
 }
 
 #[model]

@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod events;
 pub mod notify;
 pub mod recurrences;

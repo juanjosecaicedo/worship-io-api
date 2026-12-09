@@ -143,6 +143,39 @@ Cualquier miembro activo del grupo puede leer y escribir en el chat general y en
 | PUT | `/conversations/{conversation}/read` | `{ message_id }`: hasta dónde leí |
 | PATCH | `/conversations/{conversation}/membership` | `{ muted }` |
 
+#### Tiempo real (Reverb)
+
+`laravel reverb:start` levanta el servidor WebSocket con las variables `REVERB_*` de `.env` y `BROADCAST_CONNECTION=reverb`. La app se conecta con el protocolo de Pusher (`dart_pusher_channels`) y autoriza cada canal en `POST /api/v1/broadcasting/auth` con su token Bearer, enviando `{ socket_id, channel_name }`.
+
+| Canal | Quién entra | Eventos |
+| --- | --- | --- |
+| `private-conversations.{id}` | Miembros activos del grupo | `message.sent` y `message.updated` (`{ message }`, documento JSON:API), `message.reacted` (`{ message_id, reactions }`) |
+| `presence-chat.{id}` | Miembros activos del grupo | Quién está en línea; "escribiendo…" viaja como whisper del cliente (`client-typing`) |
+| `private-users.{id}` | Solo ese usuario | `conversation.updated` (`{ conversation_id }`): refrescar esa fila de la lista y el contador de no leídos |
+
+Quien envía una petición con `X-Socket-ID` no recibe su propio evento; sus otros dispositivos sí, y casan la copia optimista por `client_id`. En los eventos, las reacciones traen `user_ids` en vez de `mine`, para que cada cliente lo calcule.
+
+#### Notificaciones e historial
+
+- **Push por FCM** de cada mensaje nuevo, en la cola `notifications` (`type: chat_message`, con `conversation_id`, `message_id` y `group_id`). La reciben:
+  - en el chat general, todo el grupo;
+  - en el chat de un evento, los convocados y quien ya escribió ahí.
+- **Quién no la recibe:** el autor, quien silenció ese chat (`PATCH /membership`) y quien apagó `notifications_chat` en sus preferencias (`notifications.chat`).
+- **Historial:** se guarda según la característica `chat_history_months` del plan: `12` en Gratis e `unlimited` en los de pago. Un grupo sin plan de pago guarda 12 meses.
+  - La tarea `prune-chat-history` borra cada noche a las 03:30 lo que pase de ese límite.
+  - `GET /groups/{group}/conversations` lo informa en `meta.history_months` (`null` = para siempre), para que la app muestre el aviso.
+
+### Edición colaborativa de canciones
+
+Quien abre una canción entra al canal de presencia `presence-songs.{id}`, autorizado para los miembros del grupo. Cada miembro trae `{ id, name, can_edit }`.
+
+- **Cambios guardados:** cada cambio llega a los demás como `song.changed`:
+  - `change` dice qué cambió: `song`, `section`, `section_deleted`, `sections_order` o `arrangement`;
+  - el evento también trae `section_id`, `by: { id, name }` y en `data` el documento JSON:API de lo que cambió;
+  - quien guarda no lo recibe si envía `X-Socket-ID`.
+- **Dónde está cada quien:** lo dicen los clientes con el whisper `client-focus`, `{ section_id, line, editing }`, sin pasar por la API.
+- **Conflictos:** cada sección tiene `revision`. `PATCH /sections/{id}` con `revision` rechaza con `409` un guardado hecho sobre una versión vieja, para que nadie pise sin querer el cambio de otro. Sin `revision`, gana el último que guarda.
+
 ## Estructura
 
 ```

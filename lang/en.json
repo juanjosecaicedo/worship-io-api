@@ -147,7 +147,8 @@
         "only_owner_delete_note": "You can only delete your own notes.",
         "user_key_saved": "Preferred key saved successfully.",
         "user_key_deleted": "Preferred key deleted successfully.",
-        "section_not_found": "The section doesn't belong to this song."
+        "section_not_found": "The section doesn't belong to this song.",
+        "section_conflict": "Someone saved this section while you were editing it. Review their version before saving yours."
     },
     "groups": {
         "name_required": "The group name is required.",
@@ -268,6 +269,9 @@
         "body_required": "Write a message or attach something.",
         "reply_not_found": "The message you reply to is not in this chat.",
         "attachment_not_found": "The attachment does not belong to this group.",
-        "message_not_found": "That message is not in this chat."
+        "message_not_found": "That message is not in this chat.",
+        "shared_song": "shared a song",
+        "shared_setlist": "shared a setlist",
+        "shared_event": "shared an event"
     }
 }

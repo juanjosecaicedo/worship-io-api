@@ -43,6 +43,7 @@ pub async fn plans() -> laravel::Result<()> {
                 (MaxMembers, "10"),
                 (MaxSongs, "50"),
                 (PushNotifications, "true"),
+                (ChatHistoryMonths, "12"),
             ],
         ),
         (
@@ -57,6 +58,7 @@ pub async fn plans() -> laravel::Result<()> {
                 (PushNotifications, "true"),
                 (GoogleCalendar, "true"),
                 (RealTimeSync, "true"),
+                (ChatHistoryMonths, "unlimited"),
             ],
         ),
         (
@@ -74,6 +76,7 @@ pub async fn plans() -> laravel::Result<()> {
                 (PrioritySupport, "true"),
                 (CustomBranding, "true"),
                 (Analytics, "true"),
+                (ChatHistoryMonths, "unlimited"),
             ],
         ),
     ];
