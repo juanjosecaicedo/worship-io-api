@@ -336,7 +336,8 @@ async fn due_reminders_go_out_once(app: Application) -> laravel::Result<()> {
     reminders::dispatch_due().await?;
     assert!(!Reminder::query().first().await?.unwrap().is_sent, "not due yet");
 
-    app.travel(2.days());
+    // The event is at 10:00 Bogotá in three days; a day before is due whatever the hour this test runs.
+    app.travel_to(in_days(2).at(10, 1, 0, 0).in_tz("America/Bogota")?);
 
     reminders::dispatch_due().await?;
     reminders::dispatch_due().await?;
