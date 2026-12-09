@@ -79,6 +79,8 @@ pub enum SectionType {
     Bridge,
     Outro,
     Instrumental,
+    /// A short musical bridge between sections, apart from a full instrumental.
+    Interlude,
     Tag,
     Vamp,
 }
