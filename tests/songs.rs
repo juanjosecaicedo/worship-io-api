@@ -187,6 +187,30 @@ async fn members_keep_private_notes_and_their_own_key(app: Application) -> larav
 }
 
 #[laravel::test]
+async fn interludes_and_instrumentals_are_different_sections(app: Application) -> laravel::Result<()> {
+    let ana = support::user("ana@example.com").await?;
+    let group = support::group_of(&ana).await?;
+
+    let song = app
+        .post(format!("/api/v1/groups/{}/songs", group.id))
+        .acting_as(&ana)
+        .json(song_payload())
+        .await;
+    let song_id = support::id(&song);
+
+    for kind in ["interlude", "instrumental"] {
+        app.post(format!("/api/v1/songs/{song_id}/sections"))
+            .acting_as(&ana)
+            .json(json!({ "type": kind, "label": kind, "order": 5 }))
+            .await
+            .assert_created()
+            .assert_json_path("data.attributes.type", kind);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn sections_are_reordered_as_a_whole(app: Application) -> laravel::Result<()> {
     let ana = support::user("ana@example.com").await?;
     let group = support::group_of(&ana).await?;
